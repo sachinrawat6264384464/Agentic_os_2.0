@@ -1,11 +1,5 @@
-import { LiveResourcePage } from "@/components/LiveResourcePage";
+import { MemoryManagerView } from "@/components/MemoryManagerView";
 
 export default function KnowledgePage() {
-  return (
-    <LiveResourcePage
-      title="Knowledge Base (Qdrant + PostgreSQL)"
-      endpoint="/api/v1/memory/search?q="
-      emptyHint="No knowledge records indexed yet."
-    />
-  );
+  return <MemoryManagerView title="Knowledge Base (Qdrant + PostgreSQL)" collection="knowledge" />;
 }

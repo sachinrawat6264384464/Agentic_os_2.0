@@ -9,7 +9,15 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.config import get_settings
 from app.core.security import canonical_payload_hash
-from app.db.models import Agent, AgentBudget, AgentVersion, Base, Department
+from app.db.models import (
+    Agent,
+    AgentBudget,
+    AgentMcpPermission,
+    AgentVersion,
+    Base,
+    Department,
+    McpConnection,
+)
 
 _engine: Engine | None = None
 _SessionLocal: sessionmaker[Session] | None = None
@@ -114,4 +122,35 @@ def seed_core_workforce(db: Session) -> None:
             db.flush()
             agent.active_version_id = ver.id
             db.add(AgentBudget(agent_id=agent_id))
+
+    default_mcps = [
+        ("filesystem_workspace", "stdio", "local://workspace", True),
+        ("postgres_readonly", "stdio", "local://postgres_ro", True),
+        ("fetch_allowlist", "streamable-http", "local://fetch", True),
+        ("github_readonly", "stdio", "local://github_ro", False),
+    ]
+    for name, transport, endpoint, enabled in default_mcps:
+        if not db.query(McpConnection).filter_by(name=name).first():
+            db.add(
+                McpConnection(
+                    name=name,
+                    transport=transport,
+                    endpoint_or_cmd=endpoint,
+                    version_pin="1.0.0",
+                    enabled=enabled,
+                )
+            )
+
+    default_mcp_perms = [
+        ("mgr_central", "filesystem.read_file"),
+        ("mgr_central", "postgres.readonly_query"),
+        ("dept_research", "filesystem.read_file"),
+        ("dept_research", "fetch.get_url"),
+        ("dept_dev", "filesystem.read_file"),
+        ("dept_reporting", "postgres.readonly_query"),
+    ]
+    for agent_id, tool_name in default_mcp_perms:
+        if not db.query(AgentMcpPermission).filter_by(agent_id=agent_id, mcp_tool_name=tool_name).first():
+            db.add(AgentMcpPermission(agent_id=agent_id, mcp_tool_name=tool_name))
+
     db.commit()

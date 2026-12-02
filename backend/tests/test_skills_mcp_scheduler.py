@@ -89,14 +89,14 @@ def test_mcp_permissions_path_jail_and_readonly_sql(tmp_path: Path) -> None:
     mcp = ScopedMcpClient(cfg)
 
     with pytest.raises(PermissionError):
-        mcp.read_workspace_file(db, "dept_research", "notes.txt")
+        mcp.read_workspace_file(db, "dept_email", "notes.txt")
 
-    db.add(AgentMcpPermission(agent_id="dept_research", mcp_tool_name="filesystem.read_file"))
+    db.add(AgentMcpPermission(agent_id="dept_email", mcp_tool_name="filesystem.read_file"))
     db.commit()
-    assert mcp.read_workspace_file(db, "dept_research", "notes.txt")["content"] == "hello"
+    assert mcp.read_workspace_file(db, "dept_email", "notes.txt")["content"] == "hello"
 
     with pytest.raises(PermissionError):
-        mcp.read_workspace_file(db, "dept_research", "../secret.txt")
+        mcp.read_workspace_file(db, "dept_email", "../secret.txt")
 
     assert validate_readonly_sql("SELECT id FROM tasks")[0] is True
     assert validate_readonly_sql("SELECT 1; COMMIT; DROP TABLE tasks")[0] is False

@@ -1,11 +1,5 @@
-import { LiveResourcePage } from "@/components/LiveResourcePage";
+import { MemoryManagerView } from "@/components/MemoryManagerView";
 
 export default function MemoryPage() {
-  return (
-    <LiveResourcePage
-      title="Episodic & Semantic Memory"
-      endpoint="/api/v1/memory/search?q="
-      emptyHint="No memory records stored yet."
-    />
-  );
+  return <MemoryManagerView title="Episodic & Semantic Memory" collection="memory_episodic" />;
 }

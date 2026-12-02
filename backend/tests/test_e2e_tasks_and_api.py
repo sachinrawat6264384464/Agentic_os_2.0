@@ -17,7 +17,11 @@ from app.api.v1.core_routes import (
     ApprovalVerifyRequest,
     ChatRequest,
     DynamicDeptRequest,
+    KeywordAnalyzeRequest,
+    McpExecuteRequest,
+    McpPermissionRequest,
     ProactiveEvaluateRequest,
+    SeoAuditRequest,
     TaskCreateRequest,
     activate_department,
     cancel_task,
@@ -25,18 +29,24 @@ from app.api.v1.core_routes import (
     create_task,
     decide_approval_endpoint,
     dispatch_next_task,
+    execute_mcp_tool,
     get_task_detail,
     get_task_traces,
     get_today_huddle,
     list_agents,
     list_approvals,
+    list_mcp_connections,
+    list_mcp_permissions,
     list_notifications,
     list_research,
     list_skills,
     list_tasks,
     propose_department,
     read_notification,
+    run_keyword_analysis,
+    run_seo_audit,
     trigger_proactive_check,
+    update_mcp_permission,
     verify_approval_endpoint,
 )
 from app.db.models import Base
@@ -226,6 +236,28 @@ def test_end_to_end_giving_tasks_to_all_departments_and_approvals(tmp_path: Path
     assert len(list_agents(claims, db)) == 10  # 9 core + 1 dynamic Social Media
     assert len(list_skills(claims, db)) == 23
     assert len(list_tasks(None, claims, db)) >= 5
+
+    # 8. MCP Connections, Permissions, Scoped Execution & Direct SEO/Keyword APIs
+    assert len(list_mcp_connections(claims, db)) == 4
+    assert len(list_mcp_permissions(claims, db)) >= 6
+    pg_res = execute_mcp_tool(
+        McpExecuteRequest(agent_id="mgr_central", tool_name="postgres.readonly_query", argument="SELECT id FROM agents"),
+        claims,
+        db,
+    )
+    assert len(pg_res["rows"]) == 10
+    with pytest.raises(HTTPException):
+        execute_mcp_tool(
+            McpExecuteRequest(agent_id="dept_email", tool_name="postgres.readonly_query", argument="SELECT id FROM agents"),
+            claims,
+            db,
+        )
+    update_mcp_permission(McpPermissionRequest(agent_id="dept_seo", mcp_tool_name="filesystem.read_file", grant=True), claims, db)
+
+    seo_direct = _run_coro(run_seo_audit(SeoAuditRequest(url="https://example.com", html="<html><head><title>X</title></head><body><h1>Y</h1></body></html>"), claims, db, llm))
+    assert seo_direct["status"] == "completed"
+    kw_direct = _run_coro(run_keyword_analysis(KeywordAnalyzeRequest(seeds=["ai agent"]), claims, db, llm))
+    assert kw_direct["output"]["keywords"][0]["monthly_volume"] == "unavailable"
 
 
 def test_offline_ollama_graceful_failure_no_500_crash(tmp_path: Path) -> None:

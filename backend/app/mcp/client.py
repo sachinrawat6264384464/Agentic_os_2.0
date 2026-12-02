@@ -73,6 +73,24 @@ class ScopedMcpClient:
         self._audit(db, agent_id, tool_name, True, f"read:{rel_path}")
         return {"exists": True, "path": rel_path, "content": content}
 
+    def list_workspace_files(self, db: Session, agent_id: str) -> dict[str, Any]:
+        """List files inside the scoped ./workspace directory."""
+        tool_name = "filesystem.read_file"
+        if not self.is_tool_allowed(db, agent_id, tool_name):
+            self._audit(db, agent_id, tool_name, False, "permission_denied")
+            raise PermissionError(f"Agent {agent_id} lacks MCP permission for {tool_name}")
+
+        root = Path(self.settings.workspace_dir).resolve()
+        if not root.exists():
+            return {"files": []}
+        files = [
+            p.relative_to(root).as_posix()
+            for p in sorted(root.rglob("*"))
+            if p.is_file() and p.name != ".gitkeep"
+        ][:100]
+        self._audit(db, agent_id, "filesystem.list_dir", True, f"count:{len(files)}")
+        return {"files": files}
+
     def query_readonly_postgres(self, db: Session, agent_id: str, sql: str) -> dict[str, Any]:
         """Custom read-only PostgreSQL MCP tool replacing archived @modelcontextprotocol/server-postgres."""
         tool_name = "postgres.readonly_query"

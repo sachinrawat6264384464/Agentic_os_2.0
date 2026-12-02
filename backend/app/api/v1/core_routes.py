@@ -5,20 +5,26 @@ from pathlib import Path
 from typing import Any
 from uuid import UUID
 
+import httpx
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 from pydantic import BaseModel, Field
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from app.agents.registry import resolve_agent
 from app.config import get_settings
+from app.contracts.messages import TaskAssignment, TaskEnvelope
 from app.core.security import get_current_user_claims, require_role, verify_hmac
 from app.db.models import (
     Agent,
+    AgentMcpPermission,
     Approval,
     AuditLog,
     Conversation,
     Department,
     EmailRecord,
     LlmUsage,
+    McpConnection,
     Message,
     Notification,
     ResearchReport,
@@ -34,6 +40,7 @@ from app.governance.service import decide_approval, emergency_stop_all, set_agen
 from app.huddle.service import generate_daily_huddle
 from app.llm.provider import LlmClientProtocol, OllamaLlmClient
 from app.manager.graph import ManagerGraphRunner
+from app.mcp.client import ScopedMcpClient
 from app.memory.service import MemoryService
 from app.n8n.client import N8nClient, process_inbound_n8n_event, verify_approval_for_execution
 from app.notifications.service import mark_notification_read
@@ -111,6 +118,28 @@ class MemoryCreateRequest(BaseModel):
     department_key: str = "general"
     source_type: str = "note"
     trust_level: str = "owner_verified"
+
+
+class McpPermissionRequest(BaseModel):
+    agent_id: str = Field(min_length=1)
+    mcp_tool_name: str = Field(min_length=1)
+    grant: bool = True
+
+
+class McpExecuteRequest(BaseModel):
+    agent_id: str = "mgr_central"
+    tool_name: str
+    argument: str = ""
+
+
+class SeoAuditRequest(BaseModel):
+    url: str = Field(min_length=1)
+    html: str = ""
+    robots_txt: str | None = None
+
+
+class KeywordAnalyzeRequest(BaseModel):
+    seeds: list[str] = Field(min_length=1)
 
 
 @router.post("/chat")
@@ -700,3 +729,205 @@ def llm_usage_summary(
         }
         for u in db.query(LlmUsage).order_by(LlmUsage.created_at.desc()).limit(100).all()
     ]
+
+
+@router.get("/mcp/connections")
+def list_mcp_connections(
+    _: dict[str, Any] = Depends(get_current_user_claims),
+    db: Session = Depends(get_db),
+) -> list[dict[str, Any]]:
+    return [
+        {
+            "id": str(c.id),
+            "name": c.name,
+            "transport": c.transport,
+            "endpoint_or_cmd": c.endpoint_or_cmd,
+            "version_pin": c.version_pin,
+            "enabled": c.enabled,
+        }
+        for c in db.query(McpConnection).order_by(McpConnection.name.asc()).all()
+    ]
+
+
+@router.get("/mcp/permissions")
+def list_mcp_permissions(
+    _: dict[str, Any] = Depends(get_current_user_claims),
+    db: Session = Depends(get_db),
+) -> list[dict[str, str]]:
+    return [
+        {"agent_id": p.agent_id, "mcp_tool_name": p.mcp_tool_name}
+        for p in db.query(AgentMcpPermission).order_by(AgentMcpPermission.agent_id.asc()).all()
+    ]
+
+
+@router.post("/mcp/permissions")
+def update_mcp_permission(
+    body: McpPermissionRequest,
+    claims: dict[str, Any] = Depends(require_role("owner")),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    existing = (
+        db.query(AgentMcpPermission)
+        .filter_by(agent_id=body.agent_id, mcp_tool_name=body.mcp_tool_name)
+        .first()
+    )
+    if body.grant and existing is None:
+        db.add(AgentMcpPermission(agent_id=body.agent_id, mcp_tool_name=body.mcp_tool_name))
+    elif not body.grant and existing is not None:
+        db.delete(existing)
+    db.add(
+        AuditLog(
+            actor_id=str(claims["sub"]),
+            action="mcp.permission_update",
+            target_type="agent",
+            target_id=body.agent_id,
+            details={"tool": body.mcp_tool_name, "grant": body.grant},
+        )
+    )
+    db.commit()
+    return {"agent_id": body.agent_id, "mcp_tool_name": body.mcp_tool_name, "granted": body.grant}
+
+
+@router.post("/mcp/execute")
+def execute_mcp_tool(
+    body: McpExecuteRequest,
+    _: dict[str, Any] = Depends(require_role("owner", "admin")),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    mcp = ScopedMcpClient()
+    try:
+        if body.tool_name == "filesystem.list_dir":
+            return mcp.list_workspace_files(db, body.agent_id)
+        if body.tool_name == "filesystem.read_file":
+            return mcp.read_workspace_file(db, body.agent_id, body.argument or "welcome.md")
+        if body.tool_name == "postgres.readonly_query":
+            return mcp.query_readonly_postgres(
+                db, body.agent_id, body.argument or "SELECT id, role, status FROM agents"
+            )
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    raise HTTPException(status_code=400, detail=f"Unsupported MCP tool: {body.tool_name}")
+
+
+@router.post("/seo/audit")
+async def run_seo_audit(
+    body: SeoAuditRequest,
+    _: dict[str, Any] = Depends(require_role("owner", "admin")),
+    db: Session = Depends(get_db),
+    llm: LlmClientProtocol = Depends(get_llm_client),
+) -> dict[str, Any]:
+    agent = resolve_agent(db, "seo", llm=llm)
+    if agent is None:
+        raise HTTPException(status_code=404, detail="SEO agent unavailable")
+    task = Task(
+        department_key="seo",
+        agent_id="dept_seo",
+        description=f"SEO audit for {body.url}",
+        inputs=body.model_dump(),
+        status="running",
+    )
+    db.add(task)
+    db.flush()
+    res = await agent.execute(
+        db,
+        TaskAssignment(
+            envelope=TaskEnvelope(
+                task_id=task.id,
+                correlation_id=task.correlation_id,
+                department="seo",
+                assigned_agent_id="dept_seo",
+                description=task.description,
+                inputs=body.model_dump(),
+            )
+        ),
+    )
+    task.status = res.status
+    task.result = res.model_dump(mode="json")
+    db.commit()
+    return {"task_id": str(task.id), "status": res.status, "output": res.output, "errors": res.errors}
+
+
+@router.post("/keyword/analyze")
+async def run_keyword_analysis(
+    body: KeywordAnalyzeRequest,
+    _: dict[str, Any] = Depends(require_role("owner", "admin")),
+    db: Session = Depends(get_db),
+    llm: LlmClientProtocol = Depends(get_llm_client),
+) -> dict[str, Any]:
+    agent = resolve_agent(db, "keyword", llm=llm)
+    if agent is None:
+        raise HTTPException(status_code=404, detail="Keyword agent unavailable")
+    task = Task(
+        department_key="keyword",
+        agent_id="dept_keyword",
+        description="Keyword intent analysis",
+        inputs={"seeds": body.seeds},
+        status="running",
+    )
+    db.add(task)
+    db.flush()
+    res = await agent.execute(
+        db,
+        TaskAssignment(
+            envelope=TaskEnvelope(
+                task_id=task.id,
+                correlation_id=task.correlation_id,
+                department="keyword",
+                assigned_agent_id="dept_keyword",
+                description=task.description,
+                inputs={"seeds": body.seeds},
+            )
+        ),
+    )
+    task.status = res.status
+    task.result = res.model_dump(mode="json")
+    db.commit()
+    return {"task_id": str(task.id), "status": res.status, "output": res.output}
+
+
+@router.get("/system/status")
+async def live_system_status(
+    _: dict[str, Any] = Depends(get_current_user_claims),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Probe Postgres, Host Ollama, Qdrant, n8n, and Redis status safely."""
+    cfg = get_settings()
+    pg_ok = False
+    try:
+        db.execute(text("SELECT 1"))
+        pg_ok = True
+    except Exception:
+        pass
+
+    ollama_info: dict[str, Any] = {"ok": False, "models": []}
+    qdrant_ok = False
+    n8n_ok = False
+    async with httpx.AsyncClient(timeout=2.0) as client:
+        try:
+            r = await client.get(f"{cfg.ollama_base_url.rstrip('/')}/api/tags")
+            if r.status_code == 200:
+                ollama_info = {
+                    "ok": True,
+                    "models": [m.get("name") for m in r.json().get("models", [])],
+                }
+        except Exception:
+            pass
+        try:
+            rq = await client.get(f"{cfg.qdrant_url.rstrip('/')}/collections")
+            qdrant_ok = rq.status_code == 200
+        except Exception:
+            pass
+        try:
+            rn = await client.get(f"{cfg.n8n_base_url.rstrip('/')}/healthz")
+            n8n_ok = rn.status_code == 200
+        except Exception:
+            pass
+
+    return {
+        "postgres": {"ok": pg_ok},
+        "ollama": {**ollama_info, "chat_model": cfg.ollama_chat_model, "concurrency_cap": cfg.max_concurrent_local_llm_calls},
+        "qdrant": {"ok": qdrant_ok, "url": cfg.qdrant_url},
+        "n8n": {"ok": n8n_ok, "url": cfg.n8n_base_url},
+        "redis": {"url": cfg.redis_url},
+        "llm_fallback": cfg.llm_fallback_provider,
+    }
