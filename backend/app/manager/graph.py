@@ -51,12 +51,28 @@ class ManagerState(BaseModel):
 _DEPT_ROUTING_KEYWORDS: dict[str, tuple[str, ...]] = {
     "seo": ("seo", "broken link", "sitemap", "meta", "schema", "geo", "aeo", "crawl"),
     "keyword": ("keyword", "search volume", "intent", "content gap", "cluster"),
-    "email": ("email", "gmail", "inbox", "mail", "reply"),
-    "whatsapp": ("whatsapp", "wa message", "chat reply"),
-    "development": ("code", "bug", "github", "pr", "test", "debug", "docs"),
+    "email": ("email", "gmail", "inbox", "mail"),
+    "whatsapp": ("whatsapp", "wa message"),
+    "development": ("code", "bug", "github", "pr ", "debug", "docs"),
     "business": ("market", "lead", "proposal", "client pitch", "competitor pricing"),
-    "reporting": ("huddle", "report", "summary", "company status", "kya hua"),
     "research": ("research", "trend", "news", "compare", "fact"),
+    "reporting": (
+        "huddle",
+        "report",
+        "summary",
+        "company status",
+        "kya hua",
+        "kya kya",
+        "task",
+        "tasks",
+        "pending",
+        "approvals",
+        "status",
+        "kitne",
+        "kaun",
+        "dikhao",
+        "batao",
+    ),
 }
 
 
@@ -314,21 +330,29 @@ class ManagerGraphRunner:
                     )
                 elif res_status == "completed":
                     state.status = "completed"
-                    try:
-                        resp = await self.llm.chat(
-                            [
-                                {
-                                    "role": "system",
-                                    "content": "Summarize the verified department output concisely for the Owner.",
-                                },
-                                {"role": "user", "content": f"User query: {state.user_input}\nResult: {res.get('output')}"},
-                            ]
-                        )
-                        record_llm_usage(db, "mgr_central", resp, task_id=task.id)
-                        state.final_report = resp.content
-                    except Exception as exc:
-                        state.errors.append(f"manager_summary_llm_error:{exc}")
-                        state.final_report = f"Completed by {state.target_department}: {res.get('output')}"
+                    out = res.get("output") or {}
+                    if state.target_department == "reporting" and isinstance(out, dict) and out.get("summary"):
+                        state.final_report = str(out["summary"])
+                    else:
+                        try:
+                            resp = await self.llm.chat(
+                                [
+                                    {
+                                        "role": "system",
+                                        "content": (
+                                            "You are the Central Manager of Agentic_os 2.0. Reply directly to the Owner "
+                                            "in concise Hinglish or English using ONLY the verified department result below. "
+                                            "Never translate the Owner's words or invent facts."
+                                        ),
+                                    },
+                                    {"role": "user", "content": f"Owner query: {state.user_input}\nResult: {out}"},
+                                ]
+                            )
+                            record_llm_usage(db, "mgr_central", resp, task_id=task.id)
+                            state.final_report = resp.content
+                        except Exception as exc:
+                            state.errors.append(f"manager_summary_llm_error:{exc}")
+                            state.final_report = f"Completed by {state.target_department}: {out}"
                 else:
                     state.status = "failed"
                     state.errors.extend(res.get("errors", []))

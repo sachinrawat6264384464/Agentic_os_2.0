@@ -237,6 +237,13 @@ def test_end_to_end_giving_tasks_to_all_departments_and_approvals(tmp_path: Path
     assert len(list_skills(claims, db)) == 23
     assert len(list_tasks(None, claims, db)) >= 5
 
+    # Hinglish operational query routes to reporting and cites real DB tasks
+    hinglish_chat = _run_coro(
+        chat_with_manager(ChatRequest(message="task kya kya he"), claims=claims, db=db, llm=llm)
+    )
+    assert hinglish_chat["department"] == "reporting"
+    assert "Company Live Status (DB Verified)" in hinglish_chat["reply"]
+
     # 8. MCP Connections, Permissions, Scoped Execution & Direct SEO/Keyword APIs
     assert len(list_mcp_connections(claims, db)) == 4
     assert len(list_mcp_permissions(claims, db)) >= 8
