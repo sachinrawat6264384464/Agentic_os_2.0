@@ -2,7 +2,7 @@
 
 from sqlalchemy.orm import Session
 
-from app.agents.base import BaseDepartmentAgent
+from app.agents.base import BaseDepartmentAgent, LlmExecutionError
 from app.agents.business_agent import BusinessAgent
 from app.agents.dev_agent import DevAgent
 from app.agents.email_agent import EmailAgent
@@ -13,7 +13,7 @@ from app.agents.seo import SeoAgent
 from app.agents.whatsapp_agent import WhatsAppAgent
 from app.contracts.messages import AgentResult, TaskAssignment
 from app.db.models import Agent, AgentVersion
-from app.llm.provider import LlmClientProtocol, record_llm_usage
+from app.llm.provider import LlmClientProtocol
 
 
 class DynamicPromptAgent(BaseDepartmentAgent):
@@ -33,13 +33,17 @@ class DynamicPromptAgent(BaseDepartmentAgent):
 
     async def execute(self, db: Session, assignment: TaskAssignment) -> AgentResult:
         env = assignment.envelope
-        resp = await self.llm.chat(
-            [
-                {"role": "system", "content": self.system_prompt},
-                {"role": "user", "content": f"Goal: {env.description}\nInputs: {env.inputs}"},
-            ]
-        )
-        record_llm_usage(db, self.agent_id, resp, task_id=env.task_id)
+        try:
+            resp = await self.safe_llm_chat(
+                db,
+                env.task_id,
+                [
+                    {"role": "system", "content": self.system_prompt},
+                    {"role": "user", "content": f"Goal: {env.description}\nInputs: {env.inputs}"},
+                ],
+            )
+        except LlmExecutionError as exc:
+            return AgentResult(task_id=env.task_id, agent_id=self.agent_id, status="failed", errors=[str(exc)])
         return AgentResult(
             task_id=env.task_id,
             agent_id=self.agent_id,

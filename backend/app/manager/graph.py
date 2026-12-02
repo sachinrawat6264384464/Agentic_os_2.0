@@ -291,7 +291,14 @@ class ManagerGraphRunner:
                 task.status = "running"
             elif node == "evaluate":
                 res_status = (state.agent_result or {}).get("status", "failed")
-                if res_status == "failed" and state.replan_count < self.max_replans:
+                res_errors = (state.agent_result or {}).get("errors", [])
+                is_llm_down = any(str(e).startswith("llm_error:") for e in res_errors)
+                if (
+                    res_status == "failed"
+                    and not is_llm_down
+                    and state.replan_count < self.max_replans
+                    and state.target_department != "research"
+                ):
                     state.replan_count += 1
                     state.target_department = "research"
                     self._save_checkpoint(db, state, step_idx, "replan")
@@ -307,23 +314,33 @@ class ManagerGraphRunner:
                     )
                 elif res_status == "completed":
                     state.status = "completed"
-                    resp = await self.llm.chat(
-                        [
-                            {
-                                "role": "system",
-                                "content": "Summarize the verified department output concisely for the Owner.",
-                            },
-                            {"role": "user", "content": f"User query: {state.user_input}\nResult: {res.get('output')}"},
-                        ]
-                    )
-                    record_llm_usage(db, "mgr_central", resp, task_id=task.id)
-                    state.final_report = resp.content
+                    try:
+                        resp = await self.llm.chat(
+                            [
+                                {
+                                    "role": "system",
+                                    "content": "Summarize the verified department output concisely for the Owner.",
+                                },
+                                {"role": "user", "content": f"User query: {state.user_input}\nResult: {res.get('output')}"},
+                            ]
+                        )
+                        record_llm_usage(db, "mgr_central", resp, task_id=task.id)
+                        state.final_report = resp.content
+                    except Exception as exc:
+                        state.errors.append(f"manager_summary_llm_error:{exc}")
+                        state.final_report = f"Completed by {state.target_department}: {res.get('output')}"
                 else:
                     state.status = "failed"
+                    state.errors.extend(res.get("errors", []))
                     state.final_report = f"Task failed: {res.get('errors', ['unknown error'])}"
 
             self._save_checkpoint(db, state, step_idx, node)
             idx += 1
+
+        if state.status == "failed" and not state.final_report:
+            agent_errs = (state.agent_result or {}).get("errors", [])
+            combined = state.errors + list(agent_errs)
+            state.final_report = f"Task failed: {', '.join(combined) or 'unknown error'}"
 
         task.status = state.status
         task.result = {"report": state.final_report, "agent_result": state.agent_result, "errors": state.errors}

@@ -15,13 +15,21 @@ export default function ChatPage() {
             key={idx}
             className="rounded-lg border border-[#1e2536] bg-[#111520] p-3 text-xs whitespace-pre-wrap"
           >
-            <span className="font-semibold text-blue-300">{m.role}: </span>
+            <span className={m.role === "You" ? "font-semibold text-emerald-300" : "font-semibold text-blue-300"}>
+              {m.role}:{" "}
+            </span>
             {m.text}
           </div>
         ))}
       </div>
       <CommandBar
-        onResult={(reply) => setMessages((prev) => [...prev, { role: "Manager", text: reply }])}
+        onResult={(reply, userMessage) =>
+          setMessages((prev) => [
+            ...prev,
+            { role: "You", text: userMessage },
+            { role: "Manager", text: reply },
+          ])
+        }
       />
     </AppShell>
   );

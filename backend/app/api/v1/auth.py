@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 from app.core.security import (
     create_access_token,
     create_refresh_token,
+    decode_token,
     get_current_user_claims,
     hash_password,
     verify_password,
@@ -20,6 +21,10 @@ router = APIRouter(prefix="/auth", tags=["auth"])
 class AuthRequest(BaseModel):
     email: str = Field(min_length=3)
     password: str = Field(min_length=8)
+
+
+class RefreshRequest(BaseModel):
+    refresh_token: str = Field(min_length=10)
 
 
 @router.post("/register", status_code=status.HTTP_201_CREATED)
@@ -47,6 +52,18 @@ def login(body: AuthRequest, db: Session = Depends(get_db)) -> dict[str, str]:
         "token_type": "bearer",
         "role": user.role,
     }
+
+
+@router.post("/refresh")
+def refresh_token(body: RefreshRequest) -> dict[str, str]:
+    claims = decode_token(body.refresh_token)
+    if claims.get("type") != "refresh":
+        raise HTTPException(status_code=401, detail="Refresh token required")
+    from uuid import UUID
+
+    uid = UUID(str(claims["sub"]))
+    role = str(claims["role"])
+    return {"access_token": create_access_token(uid, role), "token_type": "bearer", "role": role}
 
 
 @router.get("/me")

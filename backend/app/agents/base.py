@@ -1,4 +1,4 @@
-"""Base Department Agent runtime with cancellation, budget, and tracing hooks."""
+"""Base Department Agent runtime with cancellation, budget, safe LLM call, and tracing hooks."""
 
 from abc import ABC, abstractmethod
 from datetime import UTC, datetime
@@ -10,7 +10,11 @@ from sqlalchemy.orm import Session
 from app.contracts.messages import AgentResult, TaskAssignment
 from app.core.security import canonical_payload_hash
 from app.db.models import AgentBudget, ExecutionLog, Task, WorkflowTrace
-from app.llm.provider import LlmClientProtocol, OllamaLlmClient
+from app.llm.provider import LlmClientProtocol, LlmResponse, OllamaLlmClient, record_llm_usage
+
+
+class LlmExecutionError(RuntimeError):
+    """Raised when local/cloud LLM call fails cleanly."""
 
 
 class BaseDepartmentAgent(ABC):
@@ -33,6 +37,24 @@ class BaseDepartmentAgent(ABC):
         if budget is None:
             return True
         return budget.current_day_cost <= budget.max_cost_usd_daily
+
+    async def safe_llm_chat(
+        self,
+        db: Session,
+        task_id: UUID,
+        messages: list[dict[str, str]],
+        json_schema: dict[str, Any] | None = None,
+    ) -> LlmResponse:
+        """Invoke LLM under budget/error guards and persist usage."""
+        if not self.check_budget(db):
+            raise LlmExecutionError("budget_exceeded")
+        try:
+            resp = await self.llm.chat(messages, json_schema=json_schema)
+        except Exception as exc:
+            self.log_step(db, task_id, f"LLM call failed: {exc}", level="ERROR")
+            raise LlmExecutionError(f"llm_error:{exc}") from exc
+        record_llm_usage(db, self.agent_id, resp, task_id=task_id)
+        return resp
 
     def log_step(
         self,

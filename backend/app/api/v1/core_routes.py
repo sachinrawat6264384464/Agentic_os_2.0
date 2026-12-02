@@ -1,5 +1,6 @@
 """Core API v1 routes for Chat, Tasks, Agents, Skills, Approvals, Events, Huddle, Memory, Governance."""
 
+import json
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -9,7 +10,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
-from app.core.security import get_current_user_claims, require_role
+from app.core.security import get_current_user_claims, require_role, verify_hmac
 from app.db.models import (
     Agent,
     Approval,
@@ -31,15 +32,22 @@ from app.db.session import get_db
 from app.dynamic_agents.creator import activate_approved_department, propose_dynamic_department
 from app.governance.service import decide_approval, emergency_stop_all, set_agent_status
 from app.huddle.service import generate_daily_huddle
+from app.llm.provider import LlmClientProtocol, OllamaLlmClient
 from app.manager.graph import ManagerGraphRunner
 from app.memory.service import MemoryService
 from app.n8n.client import process_inbound_n8n_event, verify_approval_for_execution
 from app.notifications.service import mark_notification_read
 from app.proactive.engine import evaluate_proactive_event
 from app.scheduler.manager import cancel_task_tree, schedule_task_job
+from app.scheduler.worker import dispatch_next_job
 from app.skills.registry import activate_approved_skill, find_skills, import_quarantined_skill
 
 router = APIRouter()
+
+
+def get_llm_client() -> LlmClientProtocol:
+    """Dependency returning configured LLM client (overrideable in tests)."""
+    return OllamaLlmClient()
 
 
 class ChatRequest(BaseModel):
@@ -54,6 +62,7 @@ class TaskCreateRequest(BaseModel):
     department: str = "research"
     priority: str = "normal"
     inputs: dict[str, Any] = Field(default_factory=dict)
+    route_via_manager: bool = False
 
 
 class ApprovalDecisionRequest(BaseModel):
@@ -61,10 +70,32 @@ class ApprovalDecisionRequest(BaseModel):
     note: str = ""
 
 
+class ApprovalVerifyRequest(BaseModel):
+    action_type: str
+    payload: dict[str, Any] = Field(default_factory=dict)
+
+
 class DynamicDeptRequest(BaseModel):
     department_name: str = Field(min_length=2)
     goal_description: str = Field(min_length=5)
     channels: list[str] = Field(default_factory=list)
+
+
+class QuarantineSkillRequest(BaseModel):
+    skill_name: str = Field(min_length=1)
+    source_type: str = "community"
+
+
+class ProactiveEvaluateRequest(BaseModel):
+    event_type: str
+    source: str
+    entity_id: str
+    summary: str
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+
+class AgentStatusChangeRequest(BaseModel):
+    new_status: str
 
 
 class MemoryCreateRequest(BaseModel):
@@ -80,8 +111,9 @@ async def chat_with_manager(
     body: ChatRequest,
     claims: dict[str, Any] = Depends(require_role("owner", "admin")),
     db: Session = Depends(get_db),
+    llm: LlmClientProtocol = Depends(get_llm_client),
 ) -> dict[str, Any]:
-    """Run Manager loop synchronously for a chat message and persist conversation."""
+    """Run Manager loop for a chat message and persist conversation + tasks."""
     conv = db.get(Conversation, body.conversation_id) if body.conversation_id else None
     if conv is None:
         conv = Conversation(user_id=UUID(str(claims["sub"])), title=body.message[:80])
@@ -103,7 +135,7 @@ async def chat_with_manager(
     db.add(task)
     db.commit()
 
-    runner = ManagerGraphRunner()
+    runner = ManagerGraphRunner(llm=llm)
     state = await runner.run(db, task, body.message)
     db.add(Message(conversation_id=conv.id, role="assistant", content=state.final_report))
     db.commit()
@@ -123,9 +155,10 @@ def create_task(
     _: dict[str, Any] = Depends(require_role("owner", "admin")),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
+    assigned_agent = "mgr_central" if body.route_via_manager else f"dept_{body.department}"
     task = Task(
         department_key=body.department,
-        agent_id=f"dept_{body.department}",
+        agent_id=assigned_agent,
         description=body.description,
         priority=body.priority,
         inputs=body.inputs,
@@ -134,7 +167,17 @@ def create_task(
     db.add(task)
     db.flush()
     job = schedule_task_job(db, task)
-    return {"task_id": str(task.id), "job_id": str(job.id), "status": task.status}
+    return {"task_id": str(task.id), "job_id": str(job.id), "status": task.status, "agent_id": assigned_agent}
+
+
+@router.post("/tasks/dispatch-next")
+async def dispatch_next_task(
+    _: dict[str, Any] = Depends(require_role("owner", "admin")),
+    db: Session = Depends(get_db),
+    llm: LlmClientProtocol = Depends(get_llm_client),
+) -> dict[str, Any]:
+    """Execute the next ready queued task from SchedulerJob."""
+    return await dispatch_next_job(db, llm=llm)
 
 
 @router.get("/tasks")
@@ -157,10 +200,39 @@ def list_tasks(
             "description": t.description,
             "priority": t.priority,
             "status": t.status,
+            "result": t.result,
             "created_at": t.created_at.isoformat(),
         }
         for t in rows
     ]
+
+
+@router.get("/tasks/{task_id}")
+def get_task_detail(
+    task_id: UUID,
+    _: dict[str, Any] = Depends(get_current_user_claims),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    t = db.get(Task, task_id)
+    if t is None:
+        raise HTTPException(status_code=404, detail="Task not found")
+    return {
+        "id": str(t.id),
+        "parent_id": str(t.parent_id) if t.parent_id else None,
+        "correlation_id": str(t.correlation_id),
+        "department": t.department_key,
+        "agent_id": t.agent_id,
+        "description": t.description,
+        "priority": t.priority,
+        "status": t.status,
+        "inputs": t.inputs,
+        "result": t.result,
+        "cancel_requested": t.cancel_requested,
+        "retry_count": t.retry_count,
+        "created_at": t.created_at.isoformat(),
+        "started_at": t.started_at.isoformat() if t.started_at else None,
+        "completed_at": t.completed_at.isoformat() if t.completed_at else None,
+    }
 
 
 @router.post("/tasks/{task_id}/cancel")
@@ -197,6 +269,7 @@ def get_task_traces(
             "entity_id": s.entity_id,
             "status": s.status,
             "outputs_summary": s.outputs_summary,
+            "error_message": s.error_message,
             "started_at": s.started_at.isoformat(),
         }
         for s in spans
@@ -209,12 +282,7 @@ def list_agents(
     db: Session = Depends(get_db),
 ) -> list[dict[str, Any]]:
     return [
-        {
-            "id": a.id,
-            "department": a.department_key,
-            "role": a.role,
-            "status": a.status,
-        }
+        {"id": a.id, "department": a.department_key, "role": a.role, "status": a.status}
         for a in db.query(Agent).all()
     ]
 
@@ -282,17 +350,18 @@ def search_skills(
 
 @router.post("/skills/quarantine")
 def quarantine_skill(
-    skill_name: str,
-    source_type: str = "community",
+    body: QuarantineSkillRequest,
     _: dict[str, Any] = Depends(require_role("owner", "admin")),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     cfg = get_settings()
-    q_dir = Path(cfg.skills_dir) / "_quarantine" / skill_name
-    t = Task(department_key="management", agent_id="mgr_central", description=f"Scan skill {skill_name}")
+    q_dir = Path(cfg.skills_dir) / "_quarantine" / body.skill_name
+    if not q_dir.exists():
+        raise HTTPException(status_code=404, detail=f"Quarantine folder not found: {body.skill_name}")
+    t = Task(department_key="management", agent_id="mgr_central", description=f"Scan skill {body.skill_name}")
     db.add(t)
     db.flush()
-    imp = import_quarantined_skill(db, skill_name, source_type, q_dir, t.id)
+    imp = import_quarantined_skill(db, body.skill_name, body.source_type, q_dir, t.id)
     return {"import_id": str(imp.id), "scan_passed": imp.scan_passed, "report": imp.scan_report}
 
 
@@ -308,6 +377,8 @@ def activate_skill(
         return {"name": sk.name, "status": sk.status}
     except PermissionError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
 @router.get("/approvals")
@@ -347,11 +418,10 @@ def decide_approval_endpoint(
 @router.post("/approvals/{approval_id}/verify")
 def verify_approval_endpoint(
     approval_id: UUID,
-    action_type: str,
-    payload: dict[str, Any],
+    body: ApprovalVerifyRequest,
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
-    ok, reason = verify_approval_for_execution(db, approval_id, action_type, payload)
+    ok, reason = verify_approval_for_execution(db, approval_id, body.action_type, body.payload)
     return {"permitted": ok, "reason": reason}
 
 
@@ -364,23 +434,26 @@ async def receive_n8n_event(
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     raw_body = await request.body()
-    data = await request.json()
-    ok, msg, row = process_inbound_n8n_event(db, raw_body, x_timestamp, x_signature, data)
+    cfg = get_settings()
+    if not verify_hmac(cfg.n8n_webhook_secret, x_timestamp, x_signature, raw_body):
+        raise HTTPException(status_code=401, detail="invalid_hmac_or_timestamp")
+    try:
+        data = json.loads(raw_body.decode("utf-8"))
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail="invalid_json") from exc
+    ok, msg, row = process_inbound_n8n_event(db, raw_body, x_timestamp, x_signature, data, cfg)
     if not ok:
-        raise HTTPException(status_code=401, detail=msg)
+        raise HTTPException(status_code=400, detail=msg)
     return {"status": msg, "event_type": event_type, "execution_record_id": str(row.id) if row else None}
 
 
 @router.post("/proactive/evaluate")
 def trigger_proactive_check(
-    event_type: str,
-    source: str,
-    entity_id: str,
-    summary: str,
+    body: ProactiveEvaluateRequest,
     _: dict[str, Any] = Depends(require_role("owner", "admin")),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
-    return evaluate_proactive_event(db, event_type, source, entity_id, summary)
+    return evaluate_proactive_event(db, body.event_type, body.source, body.entity_id, body.summary, body.metadata)
 
 
 @router.post("/huddle/generate")
@@ -458,7 +531,7 @@ async def add_memory(
 
 @router.get("/memory/search")
 def search_memory(
-    q: str,
+    q: str = "",
     department: str | None = None,
     _: dict[str, Any] = Depends(get_current_user_claims),
     db: Session = Depends(get_db),
@@ -491,11 +564,14 @@ def emergency_stop(
 @router.post("/governance/agents/{agent_id}/status")
 def change_agent_status(
     agent_id: str,
-    new_status: str,
+    body: AgentStatusChangeRequest,
     claims: dict[str, Any] = Depends(require_role("owner")),
     db: Session = Depends(get_db),
 ) -> dict[str, str]:
-    ag = set_agent_status(db, agent_id, new_status, actor_id=str(claims["sub"]))
+    try:
+        ag = set_agent_status(db, agent_id, body.new_status, actor_id=str(claims["sub"]))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     if ag is None:
         raise HTTPException(status_code=404, detail="Agent not found")
     return {"id": ag.id, "status": ag.status}

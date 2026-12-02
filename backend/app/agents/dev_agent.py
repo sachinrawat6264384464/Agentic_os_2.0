@@ -2,10 +2,9 @@
 
 from sqlalchemy.orm import Session
 
-from app.agents.base import BaseDepartmentAgent
+from app.agents.base import BaseDepartmentAgent, LlmExecutionError
 from app.contracts.messages import AgentResult, TaskAssignment
 from app.core.security import wrap_untrusted_data
-from app.llm.provider import record_llm_usage
 
 _FORBIDDEN_DEV_KEYWORDS = ("merge pr", "git push", "deploy to prod", "production deploy")
 
@@ -26,16 +25,20 @@ class DevAgent(BaseDepartmentAgent):
             )
 
         code_ctx = wrap_untrusted_data(str(env.inputs.get("code_snippet", "")), source="repo")
-        resp = await self.llm.chat(
-            [
-                {
-                    "role": "system",
-                    "content": "You are a read-only Development Review Agent. Provide findings, root causes, and test recommendations.",
-                },
-                {"role": "user", "content": f"Task: {env.description}\n{code_ctx}"},
-            ]
-        )
-        record_llm_usage(db, self.agent_id, resp, task_id=env.task_id)
+        try:
+            resp = await self.safe_llm_chat(
+                db,
+                env.task_id,
+                [
+                    {
+                        "role": "system",
+                        "content": "You are a read-only Development Review Agent. Provide findings, root causes, and test recommendations.",
+                    },
+                    {"role": "user", "content": f"Task: {env.description}\n{code_ctx}"},
+                ],
+            )
+        except LlmExecutionError as exc:
+            return AgentResult(task_id=env.task_id, agent_id=self.agent_id, status="failed", errors=[str(exc)])
         return AgentResult(
             task_id=env.task_id,
             agent_id=self.agent_id,

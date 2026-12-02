@@ -5,11 +5,10 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
-from app.agents.base import BaseDepartmentAgent
+from app.agents.base import BaseDepartmentAgent, LlmExecutionError
 from app.contracts.messages import AgentResult, TaskAssignment
 from app.core.security import wrap_untrusted_data
 from app.db.models import ResearchReport
-from app.llm.provider import record_llm_usage
 
 
 class ResearchAgent(BaseDepartmentAgent):
@@ -40,8 +39,11 @@ class ResearchAgent(BaseDepartmentAgent):
                 "content": f"Goal: {env.description}\nSkills: {assignment.selected_skills}\n{wrapped_context}",
             },
         ]
-        resp = await self.llm.chat(messages)
-        record_llm_usage(db, self.agent_id, resp, task_id=env.task_id)
+        try:
+            resp = await self.safe_llm_chat(db, env.task_id, messages)
+        except LlmExecutionError as exc:
+            self.record_trace(db, env.correlation_id, "agent", self.agent_id, "failed", error_message=str(exc))
+            return AgentResult(task_id=env.task_id, agent_id=self.agent_id, status="failed", errors=[str(exc)])
 
         checked_at = datetime.now(UTC).date().isoformat()
         normalized_sources = [

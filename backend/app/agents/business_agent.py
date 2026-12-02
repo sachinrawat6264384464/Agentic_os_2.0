@@ -4,11 +4,10 @@ from datetime import UTC, datetime, timedelta
 
 from sqlalchemy.orm import Session
 
-from app.agents.base import BaseDepartmentAgent
+from app.agents.base import BaseDepartmentAgent, LlmExecutionError
 from app.contracts.messages import AgentResult, TaskAssignment
 from app.core.security import canonical_payload_hash
 from app.db.models import Approval
-from app.llm.provider import record_llm_usage
 
 
 class BusinessAgent(BaseDepartmentAgent):
@@ -18,16 +17,20 @@ class BusinessAgent(BaseDepartmentAgent):
     async def execute(self, db: Session, assignment: TaskAssignment) -> AgentResult:
         env = assignment.envelope
         is_outbound = bool(env.inputs.get("outbound", False))
-        resp = await self.llm.chat(
-            [
-                {
-                    "role": "system",
-                    "content": "You are the Business Intelligence Agent. Draft factual market/proposal analysis without fabricating client stats.",
-                },
-                {"role": "user", "content": f"Goal: {env.description}\nInputs: {env.inputs}"},
-            ]
-        )
-        record_llm_usage(db, self.agent_id, resp, task_id=env.task_id)
+        try:
+            resp = await self.safe_llm_chat(
+                db,
+                env.task_id,
+                [
+                    {
+                        "role": "system",
+                        "content": "You are the Business Intelligence Agent. Draft factual market/proposal analysis without fabricating client stats.",
+                    },
+                    {"role": "user", "content": f"Goal: {env.description}\nInputs: {env.inputs}"},
+                ],
+            )
+        except LlmExecutionError as exc:
+            return AgentResult(task_id=env.task_id, agent_id=self.agent_id, status="failed", errors=[str(exc)])
 
         if is_outbound:
             payload = {"proposal": resp.content, "target": env.inputs.get("target", "client")}
