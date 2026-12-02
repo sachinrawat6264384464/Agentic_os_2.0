@@ -35,7 +35,7 @@ from app.huddle.service import generate_daily_huddle
 from app.llm.provider import LlmClientProtocol, OllamaLlmClient
 from app.manager.graph import ManagerGraphRunner
 from app.memory.service import MemoryService
-from app.n8n.client import process_inbound_n8n_event, verify_approval_for_execution
+from app.n8n.client import N8nClient, process_inbound_n8n_event, verify_approval_for_execution
 from app.notifications.service import mark_notification_read
 from app.proactive.engine import evaluate_proactive_event
 from app.scheduler.manager import cancel_task_tree, schedule_task_job
@@ -96,6 +96,13 @@ class ProactiveEvaluateRequest(BaseModel):
 
 class AgentStatusChangeRequest(BaseModel):
     new_status: str
+
+
+class WorkflowTriggerRequest(BaseModel):
+    webhook_path: str = Field(min_length=1)
+    idempotency_key: str = Field(min_length=1)
+    task_id: UUID | None = None
+    payload: dict[str, Any] = Field(default_factory=dict)
 
 
 class MemoryCreateRequest(BaseModel):
@@ -609,6 +616,22 @@ def list_workflow_runs(
         }
         for w in db.query(WorkflowExecution).order_by(WorkflowExecution.created_at.desc()).limit(50).all()
     ]
+
+
+@router.post("/workflows/trigger")
+async def trigger_n8n_workflow(
+    body: WorkflowTriggerRequest,
+    _: dict[str, Any] = Depends(require_role("owner", "admin")),
+) -> dict[str, Any]:
+    """Send an HMAC-signed trigger from FastAPI to an active n8n webhook."""
+    client = N8nClient()
+    try:
+        resp = await client.trigger_workflow(
+            body.webhook_path, body.idempotency_key, body.task_id, body.payload
+        )
+        return {"triggered": True, "response": resp}
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"n8n trigger failed: {exc}") from exc
 
 
 @router.get("/emails")
