@@ -239,18 +239,22 @@ def test_end_to_end_giving_tasks_to_all_departments_and_approvals(tmp_path: Path
 
     # 8. MCP Connections, Permissions, Scoped Execution & Direct SEO/Keyword APIs
     assert len(list_mcp_connections(claims, db)) == 4
-    assert len(list_mcp_permissions(claims, db)) >= 6
-    pg_res = execute_mcp_tool(
-        McpExecuteRequest(agent_id="mgr_central", tool_name="postgres.readonly_query", argument="SELECT id FROM agents"),
-        claims,
-        db,
+    assert len(list_mcp_permissions(claims, db)) >= 8
+    pg_res = _run_coro(
+        execute_mcp_tool(
+            McpExecuteRequest(agent_id="mgr_central", tool_name="postgres.readonly_query", argument="SELECT id FROM agents"),
+            claims,
+            db,
+        )
     )
     assert len(pg_res["rows"]) == 10
     with pytest.raises(HTTPException):
-        execute_mcp_tool(
-            McpExecuteRequest(agent_id="dept_email", tool_name="postgres.readonly_query", argument="SELECT id FROM agents"),
-            claims,
-            db,
+        _run_coro(
+            execute_mcp_tool(
+                McpExecuteRequest(agent_id="dept_email", tool_name="postgres.readonly_query", argument="SELECT id FROM agents"),
+                claims,
+                db,
+            )
         )
     update_mcp_permission(McpPermissionRequest(agent_id="dept_seo", mcp_tool_name="filesystem.read_file", grant=True), claims, db)
 

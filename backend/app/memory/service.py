@@ -1,4 +1,4 @@
-"""Memory layers, text chunking, Qdrant vector storage, and deletion endpoints (P7)."""
+"""Memory layers, text chunking, live Qdrant vector sync/search, and deletion endpoints (P7)."""
 
 from typing import Any
 from uuid import UUID, uuid4
@@ -28,7 +28,7 @@ def chunk_text(text: str, chunk_size: int = 500, overlap: int = 80) -> list[str]
 
 
 class MemoryService:
-    """Coordinates PostgreSQL memory_records with Qdrant collections."""
+    """Coordinates PostgreSQL memory_records with live Qdrant collections."""
 
     COLLECTIONS = ("knowledge", "research", "memory_episodic", "skills_index")
 
@@ -40,6 +40,15 @@ class MemoryService:
         self.settings = settings or get_settings()
         self.llm = llm or OllamaLlmClient(self.settings)
 
+    async def _ensure_qdrant_collection(self, client: httpx.AsyncClient, collection: str, vector_size: int) -> None:
+        base = self.settings.qdrant_url.rstrip("/")
+        chk = await client.get(f"{base}/collections/{collection}")
+        if chk.status_code == 404:
+            await client.put(
+                f"{base}/collections/{collection}",
+                json={"vectors": {"size": vector_size, "distance": "Cosine"}},
+            )
+
     async def store_memory(
         self,
         db: Session,
@@ -47,7 +56,7 @@ class MemoryService:
         content: str,
         department_key: str = "general",
         source_type: str = "note",
-        trust_level: str = "untrusted",
+        trust_level: str = "owner_verified",
         sync_qdrant: bool = True,
     ) -> MemoryRecord:
         point_id = str(uuid4())
@@ -65,8 +74,9 @@ class MemoryService:
         if sync_qdrant:
             try:
                 vectors = await self.llm.embed([content[:2000]])
-                if vectors:
+                if vectors and vectors[0]:
                     async with httpx.AsyncClient(timeout=10.0) as client:
+                        await self._ensure_qdrant_collection(client, collection, len(vectors[0]))
                         await client.put(
                             f"{self.settings.qdrant_url.rstrip('/')}/collections/{collection}/points",
                             json={
@@ -85,7 +95,7 @@ class MemoryService:
                             },
                         )
             except Exception:
-                # Keep relational record durable even if Qdrant is offline in dev
+                # Keep relational PostgreSQL record durable even if embed model isn't pulled yet
                 pass
         return record
 
@@ -112,6 +122,43 @@ class MemoryService:
             except Exception:
                 pass
         return True
+
+    async def search_semantic(
+        self,
+        db: Session,
+        query: str,
+        collection: str = "knowledge",
+        department_key: str | None = None,
+        limit: int = 5,
+    ) -> list[dict[str, Any]]:
+        """Search Qdrant semantically via Ollama embeddings; falls back to PostgreSQL text match."""
+        if query.strip():
+            try:
+                vectors = await self.llm.embed([query])
+                if vectors and vectors[0]:
+                    body: dict[str, Any] = {"vector": vectors[0], "limit": limit, "with_payload": True}
+                    if department_key:
+                        body["filter"] = {"must": [{"key": "department", "match": {"value": department_key}}]}
+                    async with httpx.AsyncClient(timeout=5.0) as client:
+                        resp = await client.post(
+                            f"{self.settings.qdrant_url.rstrip('/')}/collections/{collection}/points/search",
+                            json=body,
+                        )
+                        if resp.status_code == 200:
+                            hits = resp.json().get("result", [])
+                            if hits:
+                                return [
+                                    {
+                                        "id": str(h.get("id")),
+                                        "score": h.get("score"),
+                                        "collection": collection,
+                                        **(h.get("payload") or {}),
+                                    }
+                                    for h in hits
+                                ]
+            except Exception:
+                pass
+        return self.search_relational_fallback(db, query, department_key=department_key, limit=limit)
 
     def search_relational_fallback(
         self,

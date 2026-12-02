@@ -560,20 +560,21 @@ async def add_memory(
 ) -> dict[str, Any]:
     svc = MemoryService()
     rec = await svc.store_memory(
-        db, body.collection, body.content, body.department_key, body.source_type, body.trust_level, sync_qdrant=False
+        db, body.collection, body.content, body.department_key, body.source_type, body.trust_level, sync_qdrant=True
     )
     return {"id": str(rec.id), "collection": rec.collection}
 
 
 @router.get("/memory/search")
-def search_memory(
+async def search_memory(
     q: str = "",
+    collection: str = "knowledge",
     department: str | None = None,
     _: dict[str, Any] = Depends(get_current_user_claims),
     db: Session = Depends(get_db),
 ) -> list[dict[str, Any]]:
     svc = MemoryService()
-    return svc.search_relational_fallback(db, q, department_key=department)
+    return await svc.search_semantic(db, q, collection=collection, department_key=department)
 
 
 @router.delete("/memory/{memory_id}")
@@ -583,7 +584,7 @@ async def delete_memory(
     db: Session = Depends(get_db),
 ) -> dict[str, bool]:
     svc = MemoryService()
-    deleted = await svc.delete_memory(db, memory_id, sync_qdrant=False)
+    deleted = await svc.delete_memory(db, memory_id, sync_qdrant=True)
     if not deleted:
         raise HTTPException(status_code=404, detail="Memory record not found")
     return {"deleted": True}
@@ -789,7 +790,7 @@ def update_mcp_permission(
 
 
 @router.post("/mcp/execute")
-def execute_mcp_tool(
+async def execute_mcp_tool(
     body: McpExecuteRequest,
     _: dict[str, Any] = Depends(require_role("owner", "admin")),
     db: Session = Depends(get_db),
@@ -799,13 +800,25 @@ def execute_mcp_tool(
         if body.tool_name == "filesystem.list_dir":
             return mcp.list_workspace_files(db, body.agent_id)
         if body.tool_name == "filesystem.read_file":
-            return mcp.read_workspace_file(db, body.agent_id, body.argument or "welcome.md")
+            if not body.argument.strip():
+                raise HTTPException(status_code=400, detail="File path argument is required")
+            return mcp.read_workspace_file(db, body.agent_id, body.argument.strip())
         if body.tool_name == "postgres.readonly_query":
             return mcp.query_readonly_postgres(
                 db, body.agent_id, body.argument or "SELECT id, role, status FROM agents"
             )
+        if body.tool_name == "fetch.get_url":
+            if not body.argument.strip():
+                raise HTTPException(status_code=400, detail="URL argument is required")
+            return await mcp.fetch_url(db, body.agent_id, body.argument.strip())
+        if body.tool_name == "github.get_repo":
+            if not body.argument.strip():
+                raise HTTPException(status_code=400, detail="Expected owner/repo argument")
+            return await mcp.github_get_repo(db, body.agent_id, body.argument.strip())
     except PermissionError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     raise HTTPException(status_code=400, detail=f"Unsupported MCP tool: {body.tool_name}")
 
 

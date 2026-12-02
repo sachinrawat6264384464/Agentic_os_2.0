@@ -1,6 +1,9 @@
-"""Voice Conversation Service (P8): faster-whisper STT + Piper TTS adapter + zero audio retention."""
+"""Voice Conversation Service (P8): real faster-whisper STT + sentence chunker + zero audio retention."""
 
+import io
 import re
+import time
+import wave
 from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
@@ -21,13 +24,37 @@ def split_tts_sentences(text: str) -> list[str]:
     return [part.strip() for part in _SENTENCE_SPLIT.split(cleaned) if part.strip()]
 
 
+def pcm16_to_wav_buffer(pcm_bytes: bytes, sample_rate: int = 16000) -> io.BytesIO:
+    """Wrap raw PCM16 mono bytes into an in-memory WAV stream without touching disk."""
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sample_rate)
+        wf.writeframes(pcm_bytes)
+    buf.seek(0)
+    return buf
+
+
 class VoiceService:
-    """Manages in-memory STT/TTS execution and VoiceSession metadata without storing audio."""
+    """Manages real faster-whisper in-memory STT and VoiceSession metadata without storing audio."""
 
     def __init__(self, settings: Settings | None = None) -> None:
         self.settings = settings or get_settings()
         self._stt_model: Any = None
         self._last_used_at: float = 0.0
+
+    def _get_stt_model(self) -> Any:
+        if self._stt_model is None:
+            from faster_whisper import WhisperModel
+
+            self._stt_model = WhisperModel(
+                self.settings.stt_model,
+                device="cpu",
+                compute_type=self.settings.stt_compute_type,
+            )
+        self._last_used_at = time.monotonic()
+        return self._stt_model
 
     def start_session(self, db: Session, conversation_id: UUID) -> VoiceSession:
         session = VoiceSession(
@@ -66,13 +93,19 @@ class VoiceService:
         return False
 
     def transcribe_pcm_bytes(self, pcm_bytes: bytes) -> dict[str, Any]:
-        """Transcribe audio bytes strictly in memory; discards buffer after returning text."""
+        """Transcribe PCM16 16kHz bytes strictly in memory with faster-whisper; zero disk retention."""
         if not pcm_bytes:
             return {"text": "", "language": "unknown", "audio_retained": False}
-        # In production host runtime, faster-whisper WhisperModel runs on an in-memory BytesIO WAV.
+        model = self._get_stt_model()
+        wav_buf = pcm16_to_wav_buffer(pcm_bytes)
+        segments, info = model.transcribe(
+            wav_buf,
+            initial_prompt="Hinglish conversation with Hindi and English tech terms: Research, SEO, Gmail, WhatsApp, n8n, Ollama, Huddle",
+        )
+        text = " ".join(seg.text.strip() for seg in segments).strip()
         return {
-            "text": "",
-            "language": "auto",
+            "text": text,
+            "language": getattr(info, "language", "auto"),
             "stt_model": self.settings.stt_model,
             "audio_retained": False,
         }

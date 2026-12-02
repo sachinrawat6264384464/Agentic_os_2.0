@@ -16,7 +16,14 @@ class EmailAgent(BaseDepartmentAgent):
 
     async def execute(self, db: Session, assignment: TaskAssignment) -> AgentResult:
         env = assignment.envelope
-        sender = str(env.inputs.get("sender", "unknown@example.com"))
+        sender = str(env.inputs.get("sender", "")).strip()
+        if not sender:
+            return AgentResult(
+                task_id=env.task_id,
+                agent_id=self.agent_id,
+                status="failed",
+                errors=["missing_sender_email"],
+            )
         subject = str(env.inputs.get("subject", "(no subject)"))
         snippet = str(env.inputs.get("snippet", ""))
         gmail_id = str(env.inputs.get("gmail_message_id", f"msg-{env.task_id}"))

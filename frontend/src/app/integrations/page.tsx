@@ -114,11 +114,13 @@ export default function IntegrationsPage() {
             <option value="filesystem.list_dir">filesystem.list_dir</option>
             <option value="filesystem.read_file">filesystem.read_file</option>
             <option value="postgres.readonly_query">postgres.readonly_query</option>
+            <option value="fetch.get_url">fetch.get_url</option>
+            <option value="github.get_repo">github.get_repo</option>
           </select>
           <input
             value={arg}
             onChange={(e) => setArg(e.target.value)}
-            placeholder="Optional file (welcome.md) or SELECT query..."
+            placeholder="Path, SQL SELECT, public URL, or owner/repo..."
             className="flex-1 min-w-48 rounded border border-[#1e2536] bg-[#0d1018] px-2.5 py-1.5 outline-none"
           />
           <button type="submit" className="rounded bg-blue-600 px-3 py-1.5 text-white">

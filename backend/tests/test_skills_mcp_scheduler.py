@@ -11,7 +11,8 @@ from app.config import Settings
 from app.db.models import AgentMcpPermission, Base, Task, TaskDependency
 from app.db.session import seed_core_workforce
 from app.governance.service import decide_approval
-from app.mcp.client import ScopedMcpClient, validate_readonly_sql
+from app.mcp.client import ScopedMcpClient, validate_public_http_url, validate_readonly_sql
+from app.mcp.server import handle_rpc_request
 from app.scheduler.manager import (
     cancel_task_tree,
     fetch_next_ready_job,
@@ -101,6 +102,15 @@ def test_mcp_permissions_path_jail_and_readonly_sql(tmp_path: Path) -> None:
     assert validate_readonly_sql("SELECT id FROM tasks")[0] is True
     assert validate_readonly_sql("SELECT 1; COMMIT; DROP TABLE tasks")[0] is False
     assert validate_readonly_sql("DELETE FROM tasks")[0] is False
+
+    assert validate_public_http_url("http://127.0.0.1:18000/health")[0] is False
+    assert validate_public_http_url("http://169.254.169.254/latest")[0] is False
+    assert validate_public_http_url("http://localhost:5433")[0] is False
+
+    rpc_init = handle_rpc_request({"jsonrpc": "2.0", "id": 1, "method": "initialize"})
+    assert rpc_init["result"]["serverInfo"]["name"] == "agentic-os-mcp"
+    rpc_tools = handle_rpc_request({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
+    assert len(rpc_tools["result"]["tools"]) == 3
 
 
 def test_scheduler_dependencies_recovery_and_cancel() -> None:

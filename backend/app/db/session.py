@@ -124,13 +124,14 @@ def seed_core_workforce(db: Session) -> None:
             db.add(AgentBudget(agent_id=agent_id))
 
     default_mcps = [
-        ("filesystem_workspace", "stdio", "local://workspace", True),
-        ("postgres_readonly", "stdio", "local://postgres_ro", True),
-        ("fetch_allowlist", "streamable-http", "local://fetch", True),
-        ("github_readonly", "stdio", "local://github_ro", False),
+        ("filesystem_workspace", "stdio", "python -m app.mcp.server (workspace)", True),
+        ("postgres_readonly", "stdio", "python -m app.mcp.server (awf_ro)", True),
+        ("fetch_http", "https", "SSRF-protected public HTTP fetch", True),
+        ("github_readonly", "https", "https://api.github.com", True),
     ]
     for name, transport, endpoint, enabled in default_mcps:
-        if not db.query(McpConnection).filter_by(name=name).first():
+        existing = db.query(McpConnection).filter_by(name=name).first()
+        if not existing:
             db.add(
                 McpConnection(
                     name=name,
@@ -140,13 +141,19 @@ def seed_core_workforce(db: Session) -> None:
                     enabled=enabled,
                 )
             )
+        else:
+            existing.transport = transport
+            existing.endpoint_or_cmd = endpoint
+            existing.enabled = enabled
 
     default_mcp_perms = [
         ("mgr_central", "filesystem.read_file"),
         ("mgr_central", "postgres.readonly_query"),
+        ("mgr_central", "fetch.get_url"),
         ("dept_research", "filesystem.read_file"),
         ("dept_research", "fetch.get_url"),
         ("dept_dev", "filesystem.read_file"),
+        ("dept_dev", "github.get_repo"),
         ("dept_reporting", "postgres.readonly_query"),
     ]
     for agent_id, tool_name in default_mcp_perms:
