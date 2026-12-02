@@ -27,6 +27,12 @@ class RefreshRequest(BaseModel):
     refresh_token: str = Field(min_length=10)
 
 
+@router.get("/status")
+def auth_status(db: Session = Depends(get_db)) -> dict[str, bool]:
+    """Return whether initial Owner account has been created in PostgreSQL."""
+    return {"owner_registered": db.query(User).count() > 0}
+
+
 @router.post("/register", status_code=status.HTTP_201_CREATED)
 def register(body: AuthRequest, db: Session = Depends(get_db)) -> dict[str, str]:
     """Single-owner registration (first account gets 'owner' role; subsequent require admin)."""

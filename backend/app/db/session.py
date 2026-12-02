@@ -13,6 +13,7 @@ from app.db.models import (
     Agent,
     AgentBudget,
     AgentMcpPermission,
+    AgentSkill,
     AgentVersion,
     Base,
     Department,
@@ -159,5 +160,21 @@ def seed_core_workforce(db: Session) -> None:
     for agent_id, tool_name in default_mcp_perms:
         if not db.query(AgentMcpPermission).filter_by(agent_id=agent_id, mcp_tool_name=tool_name).first():
             db.add(AgentMcpPermission(agent_id=agent_id, mcp_tool_name=tool_name))
+
+    agent_skill_map = {
+        "mgr_central": ["planning", "task_decomposition", "task_delegation", "self_evaluation", "workflow_execution"],
+        "dept_research": ["web_research", "source_verification", "data_extraction", "report_generation"],
+        "dept_seo": ["seo_auditing", "data_extraction", "report_generation"],
+        "dept_keyword": ["keyword_research", "data_analysis"],
+        "dept_email": ["email_analysis", "content_writing", "followup_management"],
+        "dept_whatsapp": ["whatsapp_analysis", "content_writing", "followup_management"],
+        "dept_dev": ["code_review", "debugging", "document_analysis"],
+        "dept_business": ["web_research", "data_analysis", "content_writing"],
+        "dept_reporting": ["report_generation", "self_evaluation", "scheduling", "notification"],
+    }
+    for agent_id, skill_names in agent_skill_map.items():
+        for skill_name in skill_names:
+            if not db.query(AgentSkill).filter_by(agent_id=agent_id, skill_name=skill_name).first():
+                db.add(AgentSkill(agent_id=agent_id, skill_name=skill_name))
 
     db.commit()
