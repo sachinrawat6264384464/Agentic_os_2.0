@@ -480,6 +480,21 @@ async def receive_n8n_event(
     ok, msg, row = process_inbound_n8n_event(db, raw_body, x_timestamp, x_signature, data, cfg)
     if not ok:
         raise HTTPException(status_code=400, detail=msg)
+    if event_type.startswith("email.") and msg == "accepted":
+        p = dict(data.get("payload", {}))
+        gmail_id = str(p.get("gmail_message_id") or data.get("idempotency_key"))
+        if db.query(EmailRecord).filter_by(gmail_message_id=gmail_id).first() is None:
+            db.add(
+                EmailRecord(
+                    gmail_message_id=gmail_id,
+                    thread_id=str(p.get("thread_id", "")),
+                    sender=str(p.get("sender_email") or p.get("sender", "unknown")),
+                    subject_summary=str(p.get("subject_summary") or p.get("subject", "(no subject)"))[:500],
+                    classification=str(p.get("classification", event_type)),
+                    priority=str(p.get("priority", "normal")),
+                )
+            )
+            db.commit()
     return {"status": msg, "event_type": event_type, "execution_record_id": str(row.id) if row else None}
 
 

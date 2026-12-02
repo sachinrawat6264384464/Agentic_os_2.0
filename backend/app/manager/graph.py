@@ -333,6 +333,8 @@ class ManagerGraphRunner:
                     out = res.get("output") or {}
                     if state.target_department == "reporting" and isinstance(out, dict) and out.get("summary"):
                         state.final_report = str(out["summary"])
+                    elif state.target_department == "email" and isinstance(out, dict) and out.get("message"):
+                        state.final_report = str(out["message"])
                     else:
                         try:
                             resp = await self.llm.chat(

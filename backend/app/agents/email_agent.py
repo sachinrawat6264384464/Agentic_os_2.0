@@ -1,4 +1,4 @@
-"""Email Department Agent (dept_email) — classification, draft creation, approval-gated send."""
+"""Email Department Agent (dept_email) — inbox summary from DB, classification, and approval-gated drafts."""
 
 from datetime import UTC, datetime, timedelta
 
@@ -9,6 +9,8 @@ from app.contracts.messages import AgentResult, TaskAssignment
 from app.core.security import canonical_payload_hash, wrap_untrusted_data
 from app.db.models import Approval, EmailRecord
 
+_DRAFT_INTENT_KEYWORDS = ("draft", "reply", "send", "respond", "likho", "bhejo")
+
 
 class EmailAgent(BaseDepartmentAgent):
     agent_id = "dept_email"
@@ -16,7 +18,59 @@ class EmailAgent(BaseDepartmentAgent):
 
     async def execute(self, db: Session, assignment: TaskAssignment) -> AgentResult:
         env = assignment.envelope
+        desc_lower = env.description.lower()
         sender = str(env.inputs.get("sender", "")).strip()
+        wants_draft = bool(sender) or any(k in desc_lower for k in _DRAFT_INTENT_KEYWORDS)
+
+        # Case 1: Owner is asking about latest/inbox emails (read-only DB query, zero fabrication)
+        if not wants_draft or not sender and any(
+            w in desc_lower for w in ("latest", "inbox", "check", "kya", "aaya", "list", "pooch", "batao", "dikhao")
+        ):
+            recent = db.query(EmailRecord).order_by(EmailRecord.received_at.desc()).limit(10).all()
+            if not recent:
+                return AgentResult(
+                    task_id=env.task_id,
+                    agent_id=self.agent_id,
+                    status="completed",
+                    output={
+                        "emails_count": 0,
+                        "emails": [],
+                        "gmail_connected": False,
+                        "message": (
+                            "Abhi PostgreSQL email_records table mein 0 synced emails hain. "
+                            "Real Gmail emails laane ke liye n8n (http://localhost:15678) mein Gmail OAuth credential "
+                            "add karke WF-EML-01 workflow activate karein (ya /api/v1/events/email.received par webhook bhejein)."
+                        ),
+                    },
+                )
+            email_items = [
+                {
+                    "id": str(e.id),
+                    "gmail_message_id": e.gmail_message_id,
+                    "sender": e.sender,
+                    "subject": e.subject_summary,
+                    "classification": e.classification,
+                    "priority": e.priority,
+                    "received_at": e.received_at.isoformat(),
+                }
+                for e in recent
+            ]
+            lines = [f"Latest {len(email_items)} Email(s) in Database:"]
+            for idx, em in enumerate(email_items, 1):
+                lines.append(f"{idx}. [{em['priority']}] From {em['sender']} — {em['subject']} ({em['classification']})")
+            return AgentResult(
+                task_id=env.task_id,
+                agent_id=self.agent_id,
+                status="completed",
+                output={
+                    "emails_count": len(email_items),
+                    "emails": email_items,
+                    "gmail_connected": True,
+                    "message": "\n".join(lines),
+                },
+            )
+
+        # Case 2: Reply draft requested — require explicit sender (never fabricate/dummy)
         if not sender:
             return AgentResult(
                 task_id=env.task_id,
@@ -24,6 +78,7 @@ class EmailAgent(BaseDepartmentAgent):
                 status="failed",
                 errors=["missing_sender_email"],
             )
+
         subject = str(env.inputs.get("subject", "(no subject)"))
         snippet = str(env.inputs.get("snippet", ""))
         gmail_id = str(env.inputs.get("gmail_message_id", f"msg-{env.task_id}"))
