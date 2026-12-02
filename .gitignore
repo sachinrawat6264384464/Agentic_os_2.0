@@ -1,0 +1,36 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+dist/
+build/
+*.egg-info/
+
+# Node / Next.js
+node_modules/
+.next/
+out/
+npm-debug.log*
+
+# Secrets & Local State
+.env
+.env.local
+.env.*.local
+*.pem
+*.key
+skills/_quarantine/*
+!skills/_quarantine/.gitkeep
+workspace/*
+!workspace/.gitkeep
+infra/data/
+
+# OS / Editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
