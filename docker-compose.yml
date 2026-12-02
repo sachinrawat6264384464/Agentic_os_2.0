@@ -1,0 +1,110 @@
+# ==============================================================================
+# Personal AI Workforce (Agentic_os_2.0) — Docker Compose
+# Profiles:
+#   dev             -> redis, qdrant, n8n (uses local host PostgreSQL 13 + host Ollama)
+#   docker-postgres -> optional fallback Postgres 16 container if local PG unavailable
+#   local-prod      -> adds backend + frontend containers (P1/P11)
+# ==============================================================================
+
+x-logging: &default-logging
+  driver: "json-file"
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  redis:
+    image: redis:7.4-alpine
+    container_name: awf-redis
+    profiles: ["dev", "local-prod"]
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "192mb", "--maxmemory-policy", "noeviction"]
+    ports:
+      - "127.0.0.1:6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    restart: unless-stopped
+    logging: *default-logging
+
+  qdrant:
+    image: qdrant/qdrant:v1.20.0
+    container_name: awf-qdrant
+    profiles: ["dev", "local-prod"]
+    ports:
+      - "127.0.0.1:6333:6333"
+      - "127.0.0.1:6334:6334"
+    volumes:
+      - qdrant_data:/qdrant/storage
+    environment:
+      QDRANT__STORAGE__ON_DISK_PAYLOAD: "true"
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/6333'"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+    logging: *default-logging
+
+  n8n:
+    image: docker.n8n.io/n8nio/n8n:stable
+    container_name: awf-n8n
+    profiles: ["dev", "local-prod"]
+    ports:
+      - "127.0.0.1:5678:5678"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      N8N_HOST: localhost
+      N8N_PORT: 5678
+      N8N_PROTOCOL: http
+      WEBHOOK_URL: ${N8N_PUBLIC_WEBHOOK_URL:-http://localhost:5678/}
+      GENERIC_TIMEZONE: Asia/Kolkata
+      TZ: Asia/Kolkata
+      N8N_DIAGNOSTICS_ENABLED: "false"
+      N8N_PERSONALIZATION_ENABLED: "false"
+      N8N_METRICS: "false"
+      # Connect n8n to host Ollama & host FastAPI
+      OLLAMA_BASE_URL: http://host.docker.internal:11434
+      AWF_BACKEND_URL: http://host.docker.internal:8000
+      N8N_WEBHOOK_SECRET: ${N8N_WEBHOOK_SECRET:-dev-change-me}
+      N8N_INTERNAL_TOKEN: ${N8N_INTERNAL_TOKEN:-dev-change-me}
+    volumes:
+      - n8n_data:/home/node/.n8n
+      - ./n8n/workflows:/workflows:ro
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:5678/healthz || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+    logging: *default-logging
+
+  postgres-fallback:
+    image: postgres:16-alpine
+    container_name: awf-postgres-fallback
+    profiles: ["docker-postgres"]
+    ports:
+      - "127.0.0.1:5433:5432"
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-awf}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-CHANGE_ME}
+      POSTGRES_DB: ${POSTGRES_DB:-awf}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-awf}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+    logging: *default-logging
+
+volumes:
+  redis_data:
+  qdrant_data:
+  n8n_data:
+  postgres_data:

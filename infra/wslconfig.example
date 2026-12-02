@@ -1,0 +1,6 @@
+# Copy to %UserProfile%\.wslconfig on Windows (8 GB RAM host) and run: wsl --shutdown
+[wsl2]
+memory=3GB
+processors=4
+swap=4GB
+localhostForwarding=true
