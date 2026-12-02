@@ -3,7 +3,7 @@
 ## 1. Connecting Docker n8n to Host Ollama (Zero OpenAI Key Required)
 1. Run `powershell -ExecutionPolicy Bypass -File infra/scripts/setup_ollama_for_n8n.ps1` and restart the Ollama app so `OLLAMA_HOST=0.0.0.0:11434` is active.
 2. Start Docker services: `docker compose --profile dev up -d`.
-3. Open **n8n** at `http://localhost:5678` and create your Owner account.
+3. Open **n8n** at `http://localhost:15678` and create your Owner account.
 4. In n8n **Credentials → Add Credential → Ollama API**:
    - **Base URL:** `http://host.docker.internal:11434`
    - Test & Save (never use `localhost` inside n8n Docker container).

@@ -18,7 +18,7 @@ if (Test-Path $PgDump) {
 }
 
 try {
-    Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:6333/snapshots" -OutFile (Join-Path $dest "qdrant_snapshot.json")
+    Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:16333/snapshots" -OutFile (Join-Path $dest "qdrant_snapshot.json")
 } catch {
     Write-Warning "Qdrant snapshot skipped (container offline)."
 }

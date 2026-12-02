@@ -98,7 +98,7 @@ flowchart LR
    npm run dev
    ```
 
-5. **Open:** Frontend `http://localhost:3000` · Backend Docs `http://localhost:8000/docs` · n8n `http://localhost:5678`
+5. **Open:** Frontend `http://localhost:3000` · Backend Docs `http://localhost:8000/docs` · n8n `http://localhost:15678`
 
 ---
 

@@ -20,8 +20,8 @@ if ($pgTest.TcpTestSucceeded) {
     Write-Warning "PostgreSQL port 5432 not reachable. Start postgresql-x64-13 service."
 }
 
-Write-Output "`n=== 3. Checking Docker Services (Redis:6379, Qdrant:6333, n8n:5678) ==="
-foreach ($svc in @(@{Name="Redis";Port=6379}, @{Name="Qdrant";Port=6333}, @{Name="n8n";Port=5678})) {
+Write-Output "`n=== 3. Checking Docker Services (Redis:16379, Qdrant:16333, n8n:15678) ==="
+foreach ($svc in @(@{Name="Redis";Port=16379}, @{Name="Qdrant";Port=16333}, @{Name="n8n";Port=15678})) {
     $t = Test-NetConnection -ComputerName 127.0.0.1 -Port $svc.Port -WarningAction SilentlyContinue
     if ($t.TcpTestSucceeded) {
         Write-Output "$($svc.Name) port $($svc.Port) is listening."

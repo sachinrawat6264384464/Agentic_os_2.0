@@ -4,9 +4,9 @@ export default function IntegrationsPage() {
   const integrations = [
     { name: "Host Ollama", endpoint: "http://localhost:11434", status: "Primary Local LLM" },
     { name: "Local PostgreSQL 13", endpoint: "localhost:5432/awf", status: "Primary DB + Checkpointer" },
-    { name: "n8n Automation", endpoint: "http://localhost:5678", status: "HMAC Webhooks" },
-    { name: "Redis 7", endpoint: "localhost:6379", status: "Queue, Locks, PubSub" },
-    { name: "Qdrant", endpoint: "localhost:6333", status: "Vector Store" },
+    { name: "n8n Automation", endpoint: "http://localhost:15678", status: "HMAC Webhooks" },
+    { name: "Redis 7", endpoint: "localhost:16379", status: "Queue, Locks, PubSub" },
+    { name: "Qdrant", endpoint: "localhost:16333", status: "Vector Store" },
     { name: "Gmail & WhatsApp Cloud API", endpoint: "Configured in n8n Credentials", status: "Approval-Gated" },
   ];
 

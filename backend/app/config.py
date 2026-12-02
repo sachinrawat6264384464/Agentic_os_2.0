@@ -23,11 +23,11 @@ class Settings(BaseSettings):
     # Storage
     database_url: str = "postgresql+psycopg://awf:CHANGE_ME@localhost:5432/awf"
     database_ro_url: str = "postgresql+psycopg://awf_ro:CHANGE_ME@localhost:5432/awf"
-    redis_url: str = "redis://localhost:6379/0"
-    qdrant_url: str = "http://localhost:6333"
+    redis_url: str = "redis://localhost:16379/0"
+    qdrant_url: str = "http://localhost:16333"
 
     # n8n
-    n8n_base_url: str = "http://localhost:5678"
+    n8n_base_url: str = "http://localhost:15678"
     n8n_webhook_secret: str = "dev-webhook-secret-change-me"
     n8n_internal_token: str = "dev-internal-token-change-me"
 

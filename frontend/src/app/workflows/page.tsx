@@ -5,7 +5,7 @@ export default function WorkflowsPage() {
     <LiveResourcePage
       title="n8n Workflow Executions"
       endpoint="/api/v1/workflows"
-      emptyHint="No n8n workflow callbacks recorded yet. Open n8n at http://localhost:5678."
+      emptyHint="No n8n workflow callbacks recorded yet. Open n8n at http://localhost:15678."
     />
   );
 }
