@@ -652,13 +652,27 @@ def list_workflow_runs(
 async def trigger_n8n_workflow(
     body: WorkflowTriggerRequest,
     _: dict[str, Any] = Depends(require_role("owner", "admin")),
+    db: Session = Depends(get_db),
 ) -> dict[str, Any]:
-    """Send an HMAC-signed trigger from FastAPI to an active n8n webhook."""
+    """Send an HMAC-signed trigger from FastAPI to an active n8n webhook and log execution."""
     client = N8nClient()
     try:
         resp = await client.trigger_workflow(
             body.webhook_path, body.idempotency_key, body.task_id, body.payload
         )
+        wf_id = str(resp.get("workflow_id", body.webhook_path))
+        if db.query(WorkflowExecution).filter_by(idempotency_key=body.idempotency_key).first() is None:
+            db.add(
+                WorkflowExecution(
+                    workflow_id=wf_id,
+                    execution_id=str(resp.get("execution_id", body.idempotency_key)),
+                    idempotency_key=body.idempotency_key,
+                    task_id=body.task_id,
+                    status="completed",
+                    payload=resp,
+                )
+            )
+            db.commit()
         return {"triggered": True, "response": resp}
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"n8n trigger failed: {exc}") from exc

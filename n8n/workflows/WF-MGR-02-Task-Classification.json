@@ -1,0 +1,76 @@
+{
+  "id": "wf-mgr-02-classify",
+  "name": "WF-MGR-02 Task Classification (Ollama)",
+  "active": true,
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "mgr/classify",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "node-webhook-classify",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [240, 300],
+      "webhookId": "mgr-classify-webhook"
+    },
+    {
+      "parameters": {
+        "jsCode": "const root = $input.first().json;\nconst body = root.body || root;\nconst payload = body.payload || body;\nconst desc = String(payload.description || payload.message || 'General task');\nreturn [{\n  json: {\n    task_id: body.task_id || null,\n    idempotency_key: body.idempotency_key || null,\n    description: desc,\n    ollamaBody: {\n      model: 'qwen2.5:1.5b',\n      stream: false,\n      format: 'json',\n      messages: [\n        {\n          role: 'system',\n          content: 'Classify the task into JSON with keys department (one of: research, seo, keyword, email, whatsapp, development, business, reporting) and priority (low, normal, high, urgent).'\n        },\n        { role: 'user', content: desc }\n      ]\n    }\n  }\n}];"
+      },
+      "id": "node-code-prepare",
+      "name": "Prepare Ollama Prompt",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [460, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:11434/api/chat",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Content-Type", "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.ollamaBody) }}",
+        "options": { "timeout": 60000 }
+      },
+      "id": "node-http-ollama",
+      "name": "Ollama Classify",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [700, 300]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { workflow_id: 'WF-MGR-02', model: $json.model, classification: JSON.parse($json.message.content) } }}",
+        "options": {}
+      },
+      "id": "node-respond-classify",
+      "name": "Respond to Webhook",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [940, 300]
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [[{ "node": "Prepare Ollama Prompt", "type": "main", "index": 0 }]]
+    },
+    "Prepare Ollama Prompt": {
+      "main": [[{ "node": "Ollama Classify", "type": "main", "index": 0 }]]
+    },
+    "Ollama Classify": {
+      "main": [[{ "node": "Respond to Webhook", "type": "main", "index": 0 }]]
+    }
+  },
+  "settings": { "executionOrder": "v1" }
+}
