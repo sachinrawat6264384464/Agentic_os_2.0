@@ -86,8 +86,8 @@ flowchart LR
 3. **Run Backend (Host):**
    ```powershell
    cd backend
-   alembic upgrade head
-   uvicorn app.main:app --reload
+   python -m alembic upgrade head
+   python -m uvicorn app.main:app --reload
    ```
 
 4. **Run Frontend (Host, New Terminal):**

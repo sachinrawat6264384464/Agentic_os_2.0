@@ -1,5 +1,6 @@
 """SQLAlchemy database engine, session factory, and baseline 9-agent seeder."""
 
+import importlib.util
 from collections.abc import Generator
 from typing import Any
 
@@ -14,10 +15,18 @@ _engine: Engine | None = None
 _SessionLocal: sessionmaker[Session] | None = None
 
 
+def resolve_sqlalchemy_url(url: str) -> str:
+    """Fallback postgresql+psycopg:// to psycopg2 when psycopg v3 is not installed."""
+    if url.startswith("postgresql+psycopg://"):
+        if importlib.util.find_spec("psycopg") is None and importlib.util.find_spec("psycopg2") is not None:
+            return url.replace("postgresql+psycopg://", "postgresql+psycopg2://", 1)
+    return url
+
+
 def init_engine(database_url: str | None = None) -> Engine:
     """Create (or return) the SQLAlchemy engine."""
     global _engine, _SessionLocal
-    url = database_url or get_settings().database_url
+    url = resolve_sqlalchemy_url(database_url or get_settings().database_url)
     connect_args: dict[str, Any] = {}
     if url.startswith("sqlite"):
         connect_args["check_same_thread"] = False
