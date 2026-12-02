@@ -1,4 +1,4 @@
-"""Application configuration loaded from environment variables."""
+"""Application configuration loaded from environment variables (AWF_ prefix)."""
 
 from functools import lru_cache
 from typing import Literal
@@ -20,16 +20,56 @@ class Settings(BaseSettings):
     app_name: str = "personal-ai-workforce"
     log_level: str = "INFO"
 
+    # Storage
     database_url: str = "postgresql+psycopg://awf:CHANGE_ME@localhost:5432/awf"
+    database_ro_url: str = "postgresql+psycopg://awf_ro:CHANGE_ME@localhost:5432/awf"
     redis_url: str = "redis://localhost:6379/0"
     qdrant_url: str = "http://localhost:6333"
-    n8n_base_url: str = "http://localhost:5678"
 
+    # n8n
+    n8n_base_url: str = "http://localhost:5678"
+    n8n_webhook_secret: str = "dev-webhook-secret-change-me"
+    n8n_internal_token: str = "dev-internal-token-change-me"
+
+    # LLM / Ollama
     llm_provider: Literal["ollama", "anthropic", "openai", "gemini"] = "ollama"
     ollama_base_url: str = "http://localhost:11434"
     ollama_chat_model: str = "qwen2.5:3b"
     ollama_embed_model: str = "nomic-embed-text"
+    ollama_keep_alive: str = "2m"
     max_concurrent_local_llm_calls: int = 1
+    llm_fallback_provider: Literal["none", "anthropic", "openai", "gemini"] = "none"
+    anthropic_api_key: str = ""
+    openai_api_key: str = ""
+    gemini_api_key: str = ""
+
+    # Security & Auth
+    jwt_secret: str = "dev-jwt-secret-change-me-32-bytes-minimum"
+    jwt_access_ttl_min: int = 30
+    jwt_refresh_ttl_days: int = 7
+    encryption_key: str = ""
+
+    # Integrations
+    search_api_key: str = ""
+    keyword_provider: str = "none"
+    keyword_api_key: str = ""
+    github_token_readonly: str = ""
+    whatsapp_verify_token: str = ""
+    whatsapp_access_token: str = ""
+    whatsapp_phone_number_id: str = ""
+
+    # Voice
+    stt_model: str = "small"
+    stt_compute_type: str = "int8"
+    stt_idle_unload_s: int = 120
+    tts_voice: str = "hi_IN-rohan-medium"
+
+    # Paths & Budgets
+    workspace_dir: str = "../workspace"
+    skills_dir: str = "../skills"
+    max_manager_iterations: int = 12
+    max_manager_replans: int = 3
+    max_handoff_depth: int = 3
 
 
 @lru_cache
