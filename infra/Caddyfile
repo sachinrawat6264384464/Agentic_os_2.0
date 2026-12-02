@@ -4,10 +4,10 @@
 
 :80 {
     handle /api/* {
-        reverse_proxy host.docker.internal:8000
+        reverse_proxy host.docker.internal:18000
     }
     handle /health {
-        reverse_proxy host.docker.internal:8000
+        reverse_proxy host.docker.internal:18000
     }
     handle /n8n/* {
         uri strip_prefix /n8n

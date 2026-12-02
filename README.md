@@ -87,7 +87,7 @@ flowchart LR
    ```powershell
    cd backend
    python -m alembic upgrade head
-   python -m uvicorn app.main:app --reload
+   python -m uvicorn app.main:app --reload --port 18000
    ```
 
 4. **Run Frontend (Host, New Terminal):**
@@ -98,7 +98,7 @@ flowchart LR
    npm run dev
    ```
 
-5. **Open:** Frontend `http://localhost:3000` · Backend Docs `http://localhost:8000/docs` · n8n `http://localhost:15678`
+5. **Open:** Frontend `http://localhost:3000` · Backend Docs `http://localhost:18000/docs` · n8n `http://localhost:15678`
 
 ---
 

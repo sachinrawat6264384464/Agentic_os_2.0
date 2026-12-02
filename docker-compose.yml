@@ -69,7 +69,7 @@ services:
       N8N_METRICS: "false"
       # Connect n8n to host Ollama & host FastAPI
       OLLAMA_BASE_URL: http://host.docker.internal:11434
-      AWF_BACKEND_URL: http://host.docker.internal:8000
+      AWF_BACKEND_URL: http://host.docker.internal:${AWF_BACKEND_PORT:-18000}
       N8N_WEBHOOK_SECRET: ${AWF_N8N_WEBHOOK_SECRET:-dev-change-me}
       N8N_INTERNAL_TOKEN: ${AWF_N8N_INTERNAL_TOKEN:-dev-change-me}
     volumes:

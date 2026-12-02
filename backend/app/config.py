@@ -19,6 +19,7 @@ class Settings(BaseSettings):
     app_env: Literal["dev", "local-prod", "prod"] = "dev"
     app_name: str = "personal-ai-workforce"
     log_level: str = "INFO"
+    backend_port: int = 18000
 
     # Storage
     database_url: str = "postgresql+psycopg://awf:CHANGE_ME@localhost:5432/awf"

@@ -32,7 +32,7 @@ class N8nClient:
         body = {
             "idempotency_key": idempotency_key,
             "task_id": str(task_id) if task_id else None,
-            "callback_url": "http://host.docker.internal:8000/api/v1/events/workflow-result",
+            "callback_url": f"http://host.docker.internal:{self.settings.backend_port}/api/v1/events/workflow-result",
             "payload": payload,
         }
         raw = json.dumps(body, separators=(",", ":")).encode("utf-8")

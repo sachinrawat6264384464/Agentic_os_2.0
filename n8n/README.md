@@ -14,7 +14,7 @@
    - Path: `mgr/classify`
    - Respond: `Using 'Respond to Webhook' Node`
 2. Add **Basic LLM Chain** or **AI Agent** connected to **Ollama Chat Model** (`@n8n/n8n-nodes-langchain.lmChatOllama`, Model: `qwen2.5:3b`) — or an **HTTP Request** node (`POST http://host.docker.internal:11434/api/chat`).
-3. Send results back to FastAPI via **HTTP Request** node (`POST http://host.docker.internal:8000/api/v1/events/workflow-result`) with `X-Timestamp` and `X-Signature` (HMAC-SHA256 using `AWF_N8N_WEBHOOK_SECRET`), and reply via **Respond to Webhook** (`n8n-nodes-base.respondToWebhook`).
+3. Send results back to FastAPI via **HTTP Request** node (`POST http://host.docker.internal:18000/api/v1/events/workflow-result`) with `X-Timestamp` and `X-Signature` (HMAC-SHA256 using `AWF_N8N_WEBHOOK_SECRET`), and reply via **Respond to Webhook** (`n8n-nodes-base.respondToWebhook`).
 
 ## 3. Exporting Validated Workflows
 After building and testing in n8n UI, export JSON into `n8n/workflows/` (never hand-write unverified workflow JSON):
