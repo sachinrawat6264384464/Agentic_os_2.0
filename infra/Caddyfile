@@ -1,0 +1,19 @@
+{
+    auto_https off
+}
+
+:80 {
+    handle /api/* {
+        reverse_proxy host.docker.internal:8000
+    }
+    handle /health {
+        reverse_proxy host.docker.internal:8000
+    }
+    handle /n8n/* {
+        uri strip_prefix /n8n
+        reverse_proxy n8n:5678
+    }
+    handle {
+        reverse_proxy host.docker.internal:3000
+    }
+}

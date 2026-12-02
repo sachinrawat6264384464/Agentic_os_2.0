@@ -83,10 +83,25 @@ services:
     restart: unless-stopped
     logging: *default-logging
 
+  caddy:
+    image: caddy:2-alpine
+    container_name: awf-caddy
+    profiles: ["local-prod", "cloud"]
+    ports:
+      - "80:80"
+      - "443:443"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - ./infra/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+    restart: unless-stopped
+    logging: *default-logging
+
   postgres-fallback:
     image: postgres:16-alpine
     container_name: awf-postgres-fallback
-    profiles: ["docker-postgres"]
+    profiles: ["docker-postgres", "cloud"]
     ports:
       - "127.0.0.1:5433:5432"
     environment:
@@ -108,3 +123,4 @@ volumes:
   qdrant_data:
   n8n_data:
   postgres_data:
+  caddy_data:
