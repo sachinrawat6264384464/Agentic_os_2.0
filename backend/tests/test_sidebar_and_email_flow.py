@@ -27,7 +27,7 @@ from app.api.v1.core_routes import (
     llm_usage_summary,
 )
 from app.contracts.messages import TaskAssignment, TaskEnvelope
-from app.db.models import Approval, Base, EmailRecord, LinkedInPost, Task
+from app.db.models import Approval, Base, EmailRecord, LinkedInPost, ResearchReport, Task
 from app.db.session import seed_core_workforce
 from app.llm.provider import LlmResponse
 from app.skills.registry import seed_baseline_skills
@@ -148,6 +148,13 @@ def test_email_approval_auto_smtp_send_and_linkedin_agent(tmp_path: Path, monkey
     from uuid import UUID
     from app.api.v1 import core_routes
     from app.api.v1.core_routes import ApprovalDecisionRequest, decide_approval_endpoint
+    from app.config import get_settings
+
+    monkeypatch.setenv("AWF_EMAIL_ADDRESS", "")
+    monkeypatch.setenv("AWF_EMAIL_APP_PASSWORD", "")
+    monkeypatch.setenv("AWF_LINKEDIN_ACCESS_TOKEN", "")
+    monkeypatch.setenv("AWF_LINKEDIN_AUTHOR_URN", "")
+    get_settings.cache_clear()
 
     db = _setup_db(tmp_path)
     reg = register(AuthRequest(email="owner@test.local", password="OwnerPassword123!"), db)
@@ -191,7 +198,9 @@ def test_email_approval_auto_smtp_send_and_linkedin_agent(tmp_path: Path, monkey
     assert decision_res["dispatched"] is True
     assert len(sent_calls) == 1 and sent_calls[0]["to"] == "buyer@acme.com"
 
-    # 2. LinkedIn agent handles trend queries and approval-gated post drafting
+    # 2. LinkedIn agent handles trend queries (including ResearchReport context) and approval-gated post drafting
+    db.add(ResearchReport(task_id=t_mail.id, title="AI Agentic Workflows 2026", summary="Multi-agent orchestration is trending."))
+    db.flush()
     res_trends = _run_coro(
         chat_with_manager(
             ChatRequest(message="LinkedIn par new tech trends aur analytics batao"), claims=claims, db=db, llm=llm

@@ -64,7 +64,7 @@ class OllamaLlmClient:
             "messages": messages,
             "stream": False,
             "keep_alive": self.settings.ollama_keep_alive,
-            "options": {"temperature": temperature},
+            "options": {"temperature": temperature, "num_predict": 320},
         }
         if json_schema is not None:
             payload["format"] = json_schema

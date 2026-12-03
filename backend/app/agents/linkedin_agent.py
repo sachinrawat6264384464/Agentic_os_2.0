@@ -65,7 +65,7 @@ class LinkedInAgent(BaseDepartmentAgent):
             if recent_research:
                 context_lines.append("Recent Research Reports in DB:")
                 for r in recent_research:
-                    context_lines.append(f"- {r.topic}: {r.summary[:200]}")
+                    context_lines.append(f"- {r.title}: {r.summary[:200]}")
 
             try:
                 resp = await self.safe_llm_chat(
