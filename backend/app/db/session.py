@@ -18,6 +18,7 @@ from app.db.models import (
     Base,
     Department,
     McpConnection,
+    WorkflowDefinition,
 )
 
 _engine: Engine | None = None
@@ -176,5 +177,13 @@ def seed_core_workforce(db: Session) -> None:
         for skill_name in skill_names:
             if not db.query(AgentSkill).filter_by(agent_id=agent_id, skill_name=skill_name).first():
                 db.add(AgentSkill(agent_id=agent_id, skill_name=skill_name))
+
+    for wf_id, wf_name, wf_cat, wf_path in [
+        ("WF-MGR-02", "WF-MGR-02 Task Classification (Ollama)", "manager", "mgr/classify"),
+        ("WF-EML-01", "WF-EML-01 Gmail Auto Sync & Triage", "email", "eml/sync"),
+        ("WF-LI-01", "WF-LI-01 LinkedIn Scheduled Post Draft", "linkedin", "li/draft"),
+    ]:
+        if not db.get(WorkflowDefinition, wf_id):
+            db.add(WorkflowDefinition(id=wf_id, name=wf_name, category=wf_cat, webhook_path=wf_path, enabled=True))
 
     db.commit()

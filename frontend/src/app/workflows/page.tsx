@@ -71,6 +71,38 @@ export default function WorkflowsPage() {
           </a>
         </div>
         <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              setPath("mgr/classify");
+              setPayloadText('{"description": "Audit SEO links"}');
+            }}
+            className="rounded border border-[#1e2536] bg-[#0d1018] px-2.5 py-1 text-[#cbd5e1] hover:border-blue-500"
+          >
+            WF-MGR-02 (Classify)
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setPath("eml/sync");
+              setPayloadText("{}");
+            }}
+            className="rounded border border-[#1e2536] bg-[#0d1018] px-2.5 py-1 text-[#cbd5e1] hover:border-blue-500"
+          >
+            WF-EML-01 (Gmail Sync)
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setPath("li/draft");
+              setPayloadText('{"topic": "Agentic AI workflows in 2026"}');
+            }}
+            className="rounded border border-[#1e2536] bg-[#0d1018] px-2.5 py-1 text-[#cbd5e1] hover:border-blue-500"
+          >
+            WF-LI-01 (LinkedIn Draft)
+          </button>
+        </div>
+        <div className="flex flex-wrap gap-2">
           <input
             value={path}
             onChange={(e) => setPath(e.target.value)}

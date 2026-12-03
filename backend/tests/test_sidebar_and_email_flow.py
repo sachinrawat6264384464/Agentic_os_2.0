@@ -218,3 +218,44 @@ def test_email_approval_auto_smtp_send_and_linkedin_agent(tmp_path: Path, monkey
     assert res_post["status"] == "waiting_approval"
     assert db.query(LinkedInPost).filter_by(status="pending_approval").count() == 1
     assert db.query(Approval).filter_by(action_type="publish_linkedin_post", status="pending").count() == 1
+
+
+def test_internal_n8n_scheduled_endpoints(tmp_path: Path, monkeypatch: Any) -> None:
+    import pytest
+    from fastapi import HTTPException
+    from app.api.v1.core_routes import (
+        LinkedInDraftTriggerRequest,
+        _require_n8n_internal_token,
+        internal_n8n_email_sync,
+        internal_n8n_linkedin_draft,
+    )
+    from app.config import get_settings
+
+    monkeypatch.setenv("AWF_N8N_INTERNAL_TOKEN", "test-internal-secret-token")
+    monkeypatch.setenv("AWF_EMAIL_ADDRESS", "")
+    monkeypatch.setenv("AWF_EMAIL_APP_PASSWORD", "")
+    monkeypatch.setenv("AWF_LINKEDIN_ACCESS_TOKEN", "")
+    monkeypatch.setenv("AWF_LINKEDIN_AUTHOR_URN", "")
+    get_settings.cache_clear()
+
+    with pytest.raises(HTTPException):
+        _require_n8n_internal_token("wrong-token")
+    _require_n8n_internal_token("test-internal-secret-token")
+
+    db = _setup_db(tmp_path)
+    llm = FakeLlm()
+
+    eml_res = internal_n8n_email_sync(_=None, db=db)
+    assert eml_res["workflow_id"] == "WF-EML-01"
+    assert eml_res["status"] == "completed"
+
+    li_res = _run_coro(
+        internal_n8n_linkedin_draft(
+            LinkedInDraftTriggerRequest(topic="Local Ollama Agents"),
+            _=None,
+            db=db,
+            llm=llm,
+        )
+    )
+    assert li_res["workflow_id"] == "WF-LI-01"
+    assert li_res["status"] == "waiting_approval"

@@ -19,7 +19,7 @@
     },
     {
       "parameters": {
-        "jsCode": "const root = $input.first().json;\nconst body = root.body || root;\nconst payload = body.payload || body;\nconst desc = String(payload.description || payload.message || 'General task');\nreturn [{\n  json: {\n    task_id: body.task_id || null,\n    idempotency_key: body.idempotency_key || null,\n    description: desc,\n    ollamaBody: {\n      model: 'qwen2.5:1.5b',\n      stream: false,\n      format: 'json',\n      messages: [\n        {\n          role: 'system',\n          content: 'Classify the task into JSON with keys department (one of: research, seo, keyword, email, whatsapp, development, business, reporting) and priority (low, normal, high, urgent).'\n        },\n        { role: 'user', content: desc }\n      ]\n    }\n  }\n}];"
+        "jsCode": "const root = $input.first().json;\nconst body = root.body || root;\nconst payload = body.payload || body;\nconst desc = String(payload.description || payload.message || 'General task');\nreturn [{\n  json: {\n    task_id: body.task_id || null,\n    idempotency_key: body.idempotency_key || null,\n    description: desc,\n    ollamaBody: {\n      model: 'qwen2.5:1.5b',\n      stream: false,\n      format: 'json',\n      messages: [\n        {\n          role: 'system',\n          content: 'Classify the task into JSON with keys department (one of: research, seo, keyword, email, linkedin, development, business, reporting) and priority (low, normal, high, urgent).'\n        },\n        { role: 'user', content: desc }\n      ]\n    }\n  }\n}];"
       },
       "id": "node-code-prepare",
       "name": "Prepare Ollama Prompt",

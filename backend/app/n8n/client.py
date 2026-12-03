@@ -26,7 +26,7 @@ class N8nClient:
         idempotency_key: str,
         task_id: UUID | None,
         payload: dict[str, Any],
-        timeout_s: float = 30.0,
+        timeout_s: float = 120.0,
     ) -> dict[str, Any]:
         """POST signed JSON payload to n8n /webhook/<path>."""
         body = {

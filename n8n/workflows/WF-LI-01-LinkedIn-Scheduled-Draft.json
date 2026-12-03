@@ -1,0 +1,121 @@
+{
+  "id": "wf-li-01-draft",
+  "name": "WF-LI-01 LinkedIn Scheduled Post Draft",
+  "active": true,
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "days",
+              "triggerAtHour": 9
+            }
+          ]
+        }
+      },
+      "id": "node-li-schedule",
+      "name": "Daily at 09:00 AM",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [220, 180]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:18000/api/v1/internal/n8n/linkedin-daily-draft",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={}",
+        "options": { "timeout": 120000 }
+      },
+      "id": "node-li-http-sched",
+      "name": "Scheduled LinkedIn Draft",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [500, 180],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "awf-internal-header-auth",
+          "name": "AWF Internal Token"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "li/draft",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "node-li-webhook",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [220, 400],
+      "webhookId": "li-draft-webhook"
+    },
+    {
+      "parameters": {
+        "jsCode": "const root = $input.first().json;\nconst body = root.body || root;\nconst payload = body.payload || body;\nconst topic = String(payload.topic || payload.description || 'Latest AI Agents and local LLM workflows');\nreturn [{ json: { topic } }];"
+      },
+      "id": "node-li-prepare",
+      "name": "Prepare Topic",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [440, 400]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:18000/api/v1/internal/n8n/linkedin-daily-draft",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ topic: $json.topic }) }}",
+        "options": { "timeout": 120000 }
+      },
+      "id": "node-li-http-wh",
+      "name": "Webhook LinkedIn Draft",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [680, 400],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "awf-internal-header-auth",
+          "name": "AWF Internal Token"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json }}",
+        "options": {}
+      },
+      "id": "node-li-respond",
+      "name": "Respond to Webhook",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [920, 400]
+    }
+  ],
+  "connections": {
+    "Daily at 09:00 AM": {
+      "main": [[{ "node": "Scheduled LinkedIn Draft", "type": "main", "index": 0 }]]
+    },
+    "Webhook": {
+      "main": [[{ "node": "Prepare Topic", "type": "main", "index": 0 }]]
+    },
+    "Prepare Topic": {
+      "main": [[{ "node": "Webhook LinkedIn Draft", "type": "main", "index": 0 }]]
+    },
+    "Webhook LinkedIn Draft": {
+      "main": [[{ "node": "Respond to Webhook", "type": "main", "index": 0 }]]
+    }
+  },
+  "settings": { "executionOrder": "v1" }
+}

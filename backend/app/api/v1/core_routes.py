@@ -1,6 +1,8 @@
 """Core API v1 routes for Chat, Tasks, Agents, Skills, Approvals, Events, Huddle, Memory, Governance."""
 
+import hmac
 import json
+import time
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -32,6 +34,7 @@ from app.db.models import (
     ResearchReport,
     Skill,
     Task,
+    WorkflowDefinition,
     WorkflowExecution,
     WorkflowTrace,
 )
@@ -789,6 +792,100 @@ async def trigger_n8n_workflow(
         return {"triggered": True, "response": resp}
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"n8n trigger failed: {exc}") from exc
+
+
+def _require_n8n_internal_token(x_internal_token: str | None = Header(default=None)) -> None:
+    """Authenticate internal scheduled n8n calls using constant-time token comparison."""
+    expected = get_settings().n8n_internal_token.strip()
+    if not expected or not hmac.compare_digest((x_internal_token or "").strip(), expected):
+        raise HTTPException(status_code=401, detail="invalid_n8n_internal_token")
+
+
+class LinkedInDraftTriggerRequest(BaseModel):
+    topic: str = "Latest AI Agents, local LLMs, and practical engineering workflows"
+
+
+@router.post("/internal/n8n/email-sync-and-triage")
+def internal_n8n_email_sync(
+    _: None = Depends(_require_n8n_internal_token),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Scheduled n8n WF-EML-01 endpoint: sync Gmail IMAP inbox and raise proactive notifications."""
+    cfg = get_settings()
+    try:
+        sync_res = sync_imap_inbox(db, cfg, limit=15)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"IMAP sync failed: {exc}") from exc
+
+    unread = int(sync_res.get("unread_count", 0))
+    synced_new = int(sync_res.get("synced_new", 0))
+    account = str(sync_res.get("account", cfg.email_address or "unconfigured"))
+    now_ts = int(time.time() * 1000)
+    summary_payload = {
+        "workflow_id": "WF-EML-01",
+        "account": account,
+        "unread_count": unread,
+        "synced_new": synced_new,
+    }
+    db.add(
+        WorkflowExecution(
+            workflow_id="WF-EML-01",
+            execution_id=f"eml-{now_ts}",
+            idempotency_key=f"wf-eml-01-{now_ts}",
+            status="completed",
+            payload=summary_payload,
+        )
+    )
+    if synced_new > 0:
+        evaluate_proactive_event(
+            db,
+            event_type="important_client_email",
+            source="WF-EML-01",
+            entity_id=f"inbox-{unread}",
+            summary=f"WF-EML-01 synced {synced_new} new email(s) ({unread} unread) for {account}.",
+            cooldown_minutes=60,
+        )
+    db.commit()
+    return {**summary_payload, "status": "completed", "configured": bool(sync_res.get("configured", False))}
+
+
+@router.post("/internal/n8n/linkedin-daily-draft")
+async def internal_n8n_linkedin_draft(
+    body: LinkedInDraftTriggerRequest | None = None,
+    _: None = Depends(_require_n8n_internal_token),
+    db: Session = Depends(get_db),
+    llm: LlmClientProtocol = Depends(get_llm_client),
+) -> dict[str, Any]:
+    """Scheduled n8n WF-LI-01 endpoint: draft an approval-gated LinkedIn post via dept_linkedin."""
+    topic = (body.topic if body else "").strip() or "Latest AI Agents, local LLMs, and practical engineering workflows"
+    task = Task(
+        department_key="management",
+        agent_id="mgr_central",
+        description=f"LinkedIn post likho: {topic}",
+        inputs={"department": "linkedin", "topic": topic},
+    )
+    db.add(task)
+    db.flush()
+    state = await ManagerGraphRunner(llm=llm).run(db, task, task.description)
+
+    now_ts = int(time.time() * 1000)
+    db.add(
+        WorkflowExecution(
+            workflow_id="WF-LI-01",
+            execution_id=f"li-{now_ts}",
+            idempotency_key=f"wf-li-01-{now_ts}",
+            task_id=task.id,
+            status=state.status,
+            payload={"workflow_id": "WF-LI-01", "topic": topic, "status": state.status},
+        )
+    )
+    db.commit()
+    return {
+        "workflow_id": "WF-LI-01",
+        "status": state.status,
+        "task_id": str(task.id),
+        "reply": state.final_report,
+    }
 
 
 @router.get("/emails")
