@@ -1,6 +1,6 @@
 {
   "id": "wf-mgr-02-classify",
-  "name": "WF-MGR-02 Task Classification (Ollama)",
+  "name": "WF-MGR-02 Multi-Agent Router & Orchestrator (Ollama)",
   "active": true,
   "nodes": [
     {
@@ -14,18 +14,18 @@
       "name": "Webhook",
       "type": "n8n-nodes-base.webhook",
       "typeVersion": 2.1,
-      "position": [240, 300],
+      "position": [160, 320],
       "webhookId": "mgr-classify-webhook"
     },
     {
       "parameters": {
-        "jsCode": "const root = $input.first().json;\nconst body = root.body || root;\nconst payload = body.payload || body;\nconst desc = String(payload.description || payload.message || 'General task');\nreturn [{\n  json: {\n    task_id: body.task_id || null,\n    idempotency_key: body.idempotency_key || null,\n    description: desc,\n    ollamaBody: {\n      model: 'qwen2.5:1.5b',\n      stream: false,\n      format: 'json',\n      messages: [\n        {\n          role: 'system',\n          content: 'Classify the task into JSON with keys department (one of: research, seo, keyword, email, linkedin, development, business, reporting) and priority (low, normal, high, urgent).'\n        },\n        { role: 'user', content: desc }\n      ]\n    }\n  }\n}];"
+        "jsCode": "const root = $input.first().json;\nconst body = root.body || root;\nconst payload = body.payload || body;\nconst desc = String(payload.description || payload.message || 'General task');\nreturn [{\n  json: {\n    task_id: body.task_id || null,\n    idempotency_key: body.idempotency_key || null,\n    description: desc,\n    inputs: payload.inputs || {},\n    ollamaBody: {\n      model: 'qwen2.5:1.5b',\n      stream: false,\n      format: 'json',\n      options: { temperature: 0.1, num_predict: 100 },\n      messages: [\n        {\n          role: 'system',\n          content: 'Classify the task into JSON with keys department (one of: research, seo, keyword, email, linkedin, development, business, reporting) and priority (low, normal, high, urgent).'\n        },\n        { role: 'user', content: desc }\n      ]\n    }\n  }\n}];"
       },
       "id": "node-code-prepare",
       "name": "Prepare Ollama Prompt",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
-      "position": [460, 300]
+      "position": [380, 320]
     },
     {
       "parameters": {
@@ -46,19 +46,139 @@
       "name": "Ollama Classify",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
-      "position": [700, 300]
+      "position": [600, 320]
+    },
+    {
+      "parameters": {
+        "jsCode": "const orig = $('Prepare Ollama Prompt').first().json;\nlet cls = { department: 'research', priority: 'normal' };\ntry {\n  cls = JSON.parse($input.first().json.message.content);\n} catch (e) {}\nconst allowed = ['research', 'seo', 'keyword', 'email', 'linkedin', 'development', 'business', 'reporting'];\nconst dept = allowed.includes(String(cls.department).toLowerCase()) ? String(cls.department).toLowerCase() : 'research';\nconst prio = ['low', 'normal', 'high', 'urgent'].includes(String(cls.priority).toLowerCase()) ? String(cls.priority).toLowerCase() : 'normal';\nreturn [{\n  json: {\n    description: orig.description,\n    inputs: orig.inputs || {},\n    department: dept,\n    priority: prio,\n    model: $input.first().json.model || 'qwen2.5:1.5b'\n  }\n}];"
+      },
+      "id": "node-parse-route",
+      "name": "Parse Classification",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [820, 320]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": false, "leftValue": "", "typeValidation": "loose" },
+          "conditions": [
+            {
+              "id": "cond-email",
+              "leftValue": "={{ $json.department }}",
+              "rightValue": "email",
+              "operator": { "type": "string", "operation": "equals" }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "node-if-email",
+      "name": "Is Email Task?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [1040, 320]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": false, "leftValue": "", "typeValidation": "loose" },
+          "conditions": [
+            {
+              "id": "cond-linkedin",
+              "leftValue": "={{ $json.department }}",
+              "rightValue": "linkedin",
+              "operator": { "type": "string", "operation": "equals" }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "node-if-linkedin",
+      "name": "Is LinkedIn Task?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [1260, 440]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:18000/api/v1/internal/n8n/email-sync-and-triage",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": { "timeout": 60000 }
+      },
+      "id": "node-run-email",
+      "name": "Route to Email Agent",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1320, 180],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "awf-internal-header-auth",
+          "name": "AWF Internal Token"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:18000/api/v1/internal/n8n/linkedin-daily-draft",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ topic: $json.description }) }}",
+        "options": { "timeout": 120000 }
+      },
+      "id": "node-run-linkedin",
+      "name": "Route to LinkedIn Agent",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1500, 340],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "awf-internal-header-auth",
+          "name": "AWF Internal Token"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:18000/api/v1/internal/n8n/dispatch-task",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ description: $json.description, department: $json.department, priority: $json.priority, inputs: $json.inputs || {} }) }}",
+        "options": { "timeout": 120000 }
+      },
+      "id": "node-run-dept",
+      "name": "Dispatch Department Agent",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1500, 560],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "awf-internal-header-auth",
+          "name": "AWF Internal Token"
+        }
+      }
     },
     {
       "parameters": {
         "respondWith": "json",
-        "responseBody": "={{ { workflow_id: 'WF-MGR-02', model: $json.model, classification: JSON.parse($json.message.content) } }}",
+        "responseBody": "={{ { workflow_id: 'WF-MGR-02', classification: { department: $('Parse Classification').first().json.department, priority: $('Parse Classification').first().json.priority }, execution: $json } }}",
         "options": {}
       },
       "id": "node-respond-classify",
       "name": "Respond to Webhook",
       "type": "n8n-nodes-base.respondToWebhook",
       "typeVersion": 1.5,
-      "position": [940, 300]
+      "position": [1780, 340]
     }
   ],
   "connections": {
@@ -69,6 +189,30 @@
       "main": [[{ "node": "Ollama Classify", "type": "main", "index": 0 }]]
     },
     "Ollama Classify": {
+      "main": [[{ "node": "Parse Classification", "type": "main", "index": 0 }]]
+    },
+    "Parse Classification": {
+      "main": [[{ "node": "Is Email Task?", "type": "main", "index": 0 }]]
+    },
+    "Is Email Task?": {
+      "main": [
+        [{ "node": "Route to Email Agent", "type": "main", "index": 0 }],
+        [{ "node": "Is LinkedIn Task?", "type": "main", "index": 0 }]
+      ]
+    },
+    "Is LinkedIn Task?": {
+      "main": [
+        [{ "node": "Route to LinkedIn Agent", "type": "main", "index": 0 }],
+        [{ "node": "Dispatch Department Agent", "type": "main", "index": 0 }]
+      ]
+    },
+    "Route to Email Agent": {
+      "main": [[{ "node": "Respond to Webhook", "type": "main", "index": 0 }]]
+    },
+    "Route to LinkedIn Agent": {
+      "main": [[{ "node": "Respond to Webhook", "type": "main", "index": 0 }]]
+    },
+    "Dispatch Department Agent": {
       "main": [[{ "node": "Respond to Webhook", "type": "main", "index": 0 }]]
     }
   },

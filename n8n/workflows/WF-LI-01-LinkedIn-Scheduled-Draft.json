@@ -1,24 +1,48 @@
 {
   "id": "wf-li-01-draft",
-  "name": "WF-LI-01 LinkedIn Scheduled Post Draft",
+  "name": "WF-LI-01 LinkedIn AI Trend Angle & Draft Pipeline",
   "active": true,
   "nodes": [
     {
       "parameters": {
         "rule": {
-          "interval": [
-            {
-              "field": "days",
-              "triggerAtHour": 9
-            }
-          ]
+          "interval": [{ "field": "days", "triggerAtHour": 9 }]
         }
       },
       "id": "node-li-schedule",
       "name": "Daily at 09:00 AM",
       "type": "n8n-nodes-base.scheduleTrigger",
       "typeVersion": 1.2,
-      "position": [220, 180]
+      "position": [160, 180]
+    },
+    {
+      "parameters": {
+        "jsCode": "const topics = [\n  'Building reliable local AI Agents with Ollama and n8n',\n  'Human-in-the-loop approvals for safe AI automation',\n  'Practical Postgres + FastAPI patterns for AI workflows',\n  'Why small specialized AI agents beat bloated prompts'\n];\nconst topic = topics[new Date().getDay() % topics.length];\nreturn [{\n  json: {\n    topic,\n    ollamaBody: {\n      model: 'qwen2.5:1.5b',\n      stream: false,\n      options: { temperature: 0.3, num_predict: 140 },\n      messages: [\n        { role: 'system', content: 'Suggest a strong 1-line LinkedIn hook and 3 bullet takeaways for this tech topic.' },\n        { role: 'user', content: topic }\n      ]\n    }\n  }\n}];"
+      },
+      "id": "node-li-pick-sched",
+      "name": "Pick Daily Tech Topic",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [380, 180]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:11434/api/chat",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [{ "name": "Content-Type", "value": "application/json" }]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.ollamaBody) }}",
+        "options": { "timeout": 90000 }
+      },
+      "id": "node-li-ollama-sched",
+      "name": "Ollama Trend Angle (Sched)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [600, 180]
     },
     {
       "parameters": {
@@ -28,14 +52,37 @@
         "genericAuthType": "httpHeaderAuth",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={}",
+        "jsonBody": "={{ JSON.stringify({ topic: $('Pick Daily Tech Topic').first().json.topic, context: $json.message ? $json.message.content : '' }) }}",
         "options": { "timeout": 120000 }
       },
       "id": "node-li-http-sched",
-      "name": "Scheduled LinkedIn Draft",
+      "name": "Create Approval-Gated Draft",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
-      "position": [500, 180],
+      "position": [840, 180],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "awf-internal-header-auth",
+          "name": "AWF Internal Token"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:18000/api/v1/internal/n8n/notify",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ event_type: 'tech_trend', source: 'WF-LI-01', entity_id: String($json.task_id || 'daily'), summary: 'LinkedIn post draft ready for Owner approval on /linkedin.' }) }}",
+        "options": { "timeout": 30000 }
+      },
+      "id": "node-li-notify-sched",
+      "name": "Notify Draft Ready",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1080, 180],
       "credentials": {
         "httpHeaderAuth": {
           "id": "awf-internal-header-auth",
@@ -54,18 +101,37 @@
       "name": "Webhook",
       "type": "n8n-nodes-base.webhook",
       "typeVersion": 2.1,
-      "position": [220, 400],
+      "position": [160, 440],
       "webhookId": "li-draft-webhook"
     },
     {
       "parameters": {
-        "jsCode": "const root = $input.first().json;\nconst body = root.body || root;\nconst payload = body.payload || body;\nconst topic = String(payload.topic || payload.description || 'Latest AI Agents and local LLM workflows');\nreturn [{ json: { topic } }];"
+        "jsCode": "const root = $input.first().json;\nconst body = root.body || root;\nconst payload = body.payload || body;\nconst topic = String(payload.topic || payload.description || 'Latest AI Agents and local LLM workflows');\nreturn [{\n  json: {\n    topic,\n    ollamaBody: {\n      model: 'qwen2.5:1.5b',\n      stream: false,\n      options: { temperature: 0.3, num_predict: 140 },\n      messages: [\n        { role: 'system', content: 'Generate a sharp 1-line LinkedIn hook and 3 bullet takeaways for this topic.' },\n        { role: 'user', content: topic }\n      ]\n    }\n  }\n}];"
       },
       "id": "node-li-prepare",
-      "name": "Prepare Topic",
+      "name": "Prepare Topic & Angle Prompt",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
-      "position": [440, 400]
+      "position": [380, 440]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:11434/api/chat",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [{ "name": "Content-Type", "value": "application/json" }]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.ollamaBody) }}",
+        "options": { "timeout": 90000 }
+      },
+      "id": "node-li-ollama-wh",
+      "name": "Ollama Generate Angle",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [600, 440]
     },
     {
       "parameters": {
@@ -75,14 +141,14 @@
         "genericAuthType": "httpHeaderAuth",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ topic: $json.topic }) }}",
+        "jsonBody": "={{ JSON.stringify({ topic: $('Prepare Topic & Angle Prompt').first().json.topic, context: $json.message ? $json.message.content : '' }) }}",
         "options": { "timeout": 120000 }
       },
       "id": "node-li-http-wh",
       "name": "Webhook LinkedIn Draft",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
-      "position": [680, 400],
+      "position": [840, 440],
       "credentials": {
         "httpHeaderAuth": {
           "id": "awf-internal-header-auth",
@@ -93,24 +159,36 @@
     {
       "parameters": {
         "respondWith": "json",
-        "responseBody": "={{ $json }}",
+        "responseBody": "={{ { workflow_id: 'WF-LI-01', topic: $('Prepare Topic & Angle Prompt').first().json.topic, angle: $('Ollama Generate Angle').first().json.message ? $('Ollama Generate Angle').first().json.message.content : '', result: $json } }}",
         "options": {}
       },
       "id": "node-li-respond",
       "name": "Respond to Webhook",
       "type": "n8n-nodes-base.respondToWebhook",
       "typeVersion": 1.5,
-      "position": [920, 400]
+      "position": [1080, 440]
     }
   ],
   "connections": {
     "Daily at 09:00 AM": {
-      "main": [[{ "node": "Scheduled LinkedIn Draft", "type": "main", "index": 0 }]]
+      "main": [[{ "node": "Pick Daily Tech Topic", "type": "main", "index": 0 }]]
+    },
+    "Pick Daily Tech Topic": {
+      "main": [[{ "node": "Ollama Trend Angle (Sched)", "type": "main", "index": 0 }]]
+    },
+    "Ollama Trend Angle (Sched)": {
+      "main": [[{ "node": "Create Approval-Gated Draft", "type": "main", "index": 0 }]]
+    },
+    "Create Approval-Gated Draft": {
+      "main": [[{ "node": "Notify Draft Ready", "type": "main", "index": 0 }]]
     },
     "Webhook": {
-      "main": [[{ "node": "Prepare Topic", "type": "main", "index": 0 }]]
+      "main": [[{ "node": "Prepare Topic & Angle Prompt", "type": "main", "index": 0 }]]
     },
-    "Prepare Topic": {
+    "Prepare Topic & Angle Prompt": {
+      "main": [[{ "node": "Ollama Generate Angle", "type": "main", "index": 0 }]]
+    },
+    "Ollama Generate Angle": {
       "main": [[{ "node": "Webhook LinkedIn Draft", "type": "main", "index": 0 }]]
     },
     "Webhook LinkedIn Draft": {

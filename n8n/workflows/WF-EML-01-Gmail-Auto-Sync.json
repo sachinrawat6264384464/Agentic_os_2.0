@@ -1,24 +1,19 @@
 {
   "id": "wf-eml-01-sync",
-  "name": "WF-EML-01 Gmail Auto Sync & Triage",
+  "name": "WF-EML-01 Gmail Auto Sync, AI Triage & Alert",
   "active": true,
   "nodes": [
     {
       "parameters": {
         "rule": {
-          "interval": [
-            {
-              "field": "minutes",
-              "minutesInterval": 15
-            }
-          ]
+          "interval": [{ "field": "minutes", "minutesInterval": 15 }]
         }
       },
       "id": "node-eml-schedule",
       "name": "Every 15 Minutes",
       "type": "n8n-nodes-base.scheduleTrigger",
       "typeVersion": 1.2,
-      "position": [220, 180]
+      "position": [160, 180]
     },
     {
       "parameters": {
@@ -29,16 +24,100 @@
         "options": { "timeout": 60000 }
       },
       "id": "node-eml-http-sched",
-      "name": "Scheduled Gmail Sync",
+      "name": "Sync Gmail Inbox",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
-      "position": [480, 180],
+      "position": [380, 180],
       "credentials": {
         "httpHeaderAuth": {
           "id": "awf-internal-header-auth",
           "name": "AWF Internal Token"
         }
       }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": false, "leftValue": "", "typeValidation": "loose" },
+          "conditions": [
+            {
+              "id": "cond-new-mail",
+              "leftValue": "={{ Number($json.synced_new || 0) }}",
+              "rightValue": 0,
+              "operator": { "type": "number", "operation": "gt" }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "node-eml-if-new",
+      "name": "Any New Mails?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [600, 180]
+    },
+    {
+      "parameters": {
+        "jsCode": "const d = $input.first().json;\nconst list = (d.emails || []).map((e, i) => `${i+1}. From ${e.sender}: ${e.subject}`).join('\\n');\nreturn [{\n  json: {\n    account: d.account,\n    unread_count: d.unread_count,\n    synced_new: d.synced_new,\n    ollamaBody: {\n      model: 'qwen2.5:1.5b',\n      stream: false,\n      options: { temperature: 0.2, num_predict: 180 },\n      messages: [\n        { role: 'system', content: 'Summarize these inbox emails in 3 concise Hinglish bullet points highlighting which ones need action.' },\n        { role: 'user', content: list || 'No emails' }\n      ]\n    }\n  }\n}];"
+      },
+      "id": "node-eml-build-sched",
+      "name": "Prepare Triage Prompt",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [840, 100]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:11434/api/chat",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [{ "name": "Content-Type", "value": "application/json" }]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.ollamaBody) }}",
+        "options": { "timeout": 60000 }
+      },
+      "id": "node-eml-ollama-sched",
+      "name": "Ollama Email Triage",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1060, 100]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:18000/api/v1/internal/n8n/notify",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ event_type: 'important_client_email', source: 'WF-EML-01', entity_id: 'sched-' + $('Prepare Triage Prompt').first().json.unread_count, summary: ($json.message && $json.message.content) ? $json.message.content.slice(0, 400) : 'New emails triaged' }) }}",
+        "options": { "timeout": 30000 }
+      },
+      "id": "node-eml-notify-sched",
+      "name": "Notify Owner",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1280, 100],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "awf-internal-header-auth",
+          "name": "AWF Internal Token"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "return [{ json: { status: 'idle', note: 'No new emails since last check', unread_count: $input.first().json.unread_count } }];"
+      },
+      "id": "node-eml-idle",
+      "name": "No New Mails",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [840, 280]
     },
     {
       "parameters": {
@@ -51,7 +130,7 @@
       "name": "Webhook",
       "type": "n8n-nodes-base.webhook",
       "typeVersion": 2.1,
-      "position": [220, 400],
+      "position": [160, 480],
       "webhookId": "eml-sync-webhook"
     },
     {
@@ -66,7 +145,7 @@
       "name": "Webhook Gmail Sync",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
-      "position": [480, 400],
+      "position": [380, 480],
       "credentials": {
         "httpHeaderAuth": {
           "id": "awf-internal-header-auth",
@@ -76,25 +155,75 @@
     },
     {
       "parameters": {
+        "jsCode": "const d = $input.first().json;\nconst list = (d.emails || []).map((e, i) => `${i+1}. From ${e.sender}: ${e.subject}`).join('\\n');\nreturn [{\n  json: {\n    sync: d,\n    ollamaBody: {\n      model: 'qwen2.5:1.5b',\n      stream: false,\n      options: { temperature: 0.2, num_predict: 160 },\n      messages: [\n        { role: 'system', content: 'Give a crisp 3-bullet Hinglish inbox triage summary of the emails below.' },\n        { role: 'user', content: list || 'No emails' }\n      ]\n    }\n  }\n}];"
+      },
+      "id": "node-eml-build-wh",
+      "name": "Build Inbox Triage Prompt",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [600, 480]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:11434/api/chat",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [{ "name": "Content-Type", "value": "application/json" }]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.ollamaBody) }}",
+        "options": { "timeout": 90000 }
+      },
+      "id": "node-eml-ollama-wh",
+      "name": "Ollama Inbox Summary",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [840, 480]
+    },
+    {
+      "parameters": {
         "respondWith": "json",
-        "responseBody": "={{ $json }}",
+        "responseBody": "={{ { workflow_id: 'WF-EML-01', account: $('Build Inbox Triage Prompt').first().json.sync.account, unread_count: $('Build Inbox Triage Prompt').first().json.sync.unread_count, synced_new: $('Build Inbox Triage Prompt').first().json.sync.synced_new, triage_summary: $json.message ? $json.message.content : '' } }}",
         "options": {}
       },
       "id": "node-eml-respond",
       "name": "Respond to Webhook",
       "type": "n8n-nodes-base.respondToWebhook",
       "typeVersion": 1.5,
-      "position": [740, 400]
+      "position": [1080, 480]
     }
   ],
   "connections": {
     "Every 15 Minutes": {
-      "main": [[{ "node": "Scheduled Gmail Sync", "type": "main", "index": 0 }]]
+      "main": [[{ "node": "Sync Gmail Inbox", "type": "main", "index": 0 }]]
+    },
+    "Sync Gmail Inbox": {
+      "main": [[{ "node": "Any New Mails?", "type": "main", "index": 0 }]]
+    },
+    "Any New Mails?": {
+      "main": [
+        [{ "node": "Prepare Triage Prompt", "type": "main", "index": 0 }],
+        [{ "node": "No New Mails", "type": "main", "index": 0 }]
+      ]
+    },
+    "Prepare Triage Prompt": {
+      "main": [[{ "node": "Ollama Email Triage", "type": "main", "index": 0 }]]
+    },
+    "Ollama Email Triage": {
+      "main": [[{ "node": "Notify Owner", "type": "main", "index": 0 }]]
     },
     "Webhook": {
       "main": [[{ "node": "Webhook Gmail Sync", "type": "main", "index": 0 }]]
     },
     "Webhook Gmail Sync": {
+      "main": [[{ "node": "Build Inbox Triage Prompt", "type": "main", "index": 0 }]]
+    },
+    "Build Inbox Triage Prompt": {
+      "main": [[{ "node": "Ollama Inbox Summary", "type": "main", "index": 0 }]]
+    },
+    "Ollama Inbox Summary": {
       "main": [[{ "node": "Respond to Webhook", "type": "main", "index": 0 }]]
     }
   },

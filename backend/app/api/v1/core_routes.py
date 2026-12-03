@@ -803,6 +803,21 @@ def _require_n8n_internal_token(x_internal_token: str | None = Header(default=No
 
 class LinkedInDraftTriggerRequest(BaseModel):
     topic: str = "Latest AI Agents, local LLMs, and practical engineering workflows"
+    context: str = ""
+
+
+class InternalDispatchRequest(BaseModel):
+    description: str = Field(min_length=1)
+    department: str = "research"
+    priority: str = "normal"
+    inputs: dict[str, Any] = Field(default_factory=dict)
+
+
+class InternalNotifyRequest(BaseModel):
+    event_type: str = "tech_trend"
+    source: str = "n8n"
+    entity_id: str = "alert"
+    summary: str = Field(min_length=1)
 
 
 @router.post("/internal/n8n/email-sync-and-triage")
@@ -810,7 +825,7 @@ def internal_n8n_email_sync(
     _: None = Depends(_require_n8n_internal_token),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
-    """Scheduled n8n WF-EML-01 endpoint: sync Gmail IMAP inbox and raise proactive notifications."""
+    """Scheduled n8n WF-EML-01 endpoint: sync Gmail IMAP inbox and return preview for AI triage."""
     cfg = get_settings()
     try:
         sync_res = sync_imap_inbox(db, cfg, limit=15)
@@ -820,12 +835,14 @@ def internal_n8n_email_sync(
     unread = int(sync_res.get("unread_count", 0))
     synced_new = int(sync_res.get("synced_new", 0))
     account = str(sync_res.get("account", cfg.email_address or "unconfigured"))
+    emails_preview = list(sync_res.get("emails", []))[:5]
     now_ts = int(time.time() * 1000)
     summary_payload = {
         "workflow_id": "WF-EML-01",
         "account": account,
         "unread_count": unread,
         "synced_new": synced_new,
+        "emails": emails_preview,
     }
     db.add(
         WorkflowExecution(
@@ -833,7 +850,7 @@ def internal_n8n_email_sync(
             execution_id=f"eml-{now_ts}",
             idempotency_key=f"wf-eml-01-{now_ts}",
             status="completed",
-            payload=summary_payload,
+            payload={"account": account, "unread_count": unread, "synced_new": synced_new},
         )
     )
     if synced_new > 0:
@@ -858,11 +875,12 @@ async def internal_n8n_linkedin_draft(
 ) -> dict[str, Any]:
     """Scheduled n8n WF-LI-01 endpoint: draft an approval-gated LinkedIn post via dept_linkedin."""
     topic = (body.topic if body else "").strip() or "Latest AI Agents, local LLMs, and practical engineering workflows"
+    extra_ctx = (body.context if body else "").strip()
     task = Task(
         department_key="management",
         agent_id="mgr_central",
         description=f"LinkedIn post likho: {topic}",
-        inputs={"department": "linkedin", "topic": topic},
+        inputs={"department": "linkedin", "topic": topic, "context": extra_ctx},
     )
     db.add(task)
     db.flush()
@@ -886,6 +904,54 @@ async def internal_n8n_linkedin_draft(
         "task_id": str(task.id),
         "reply": state.final_report,
     }
+
+
+@router.post("/internal/n8n/dispatch-task")
+async def internal_n8n_dispatch_task(
+    body: InternalDispatchRequest,
+    _: None = Depends(_require_n8n_internal_token),
+    db: Session = Depends(get_db),
+    llm: LlmClientProtocol = Depends(get_llm_client),
+) -> dict[str, Any]:
+    """Execute a classified task routed by n8n WF-MGR-02 Switch router."""
+    allowed_depts = {"research", "seo", "keyword", "email", "linkedin", "development", "business", "reporting"}
+    dept = body.department if body.department in allowed_depts else "research"
+    inputs = dict(body.inputs)
+    inputs.setdefault("department", dept)
+    task = Task(
+        department_key="management",
+        agent_id="mgr_central",
+        description=body.description,
+        priority=body.priority if body.priority in ("low", "normal", "high", "urgent") else "normal",
+        inputs=inputs,
+    )
+    db.add(task)
+    db.flush()
+    state = await ManagerGraphRunner(llm=llm).run(db, task, body.description)
+    return {
+        "workflow_id": "WF-MGR-02",
+        "task_id": str(task.id),
+        "department": state.target_department,
+        "status": state.status,
+        "reply": state.final_report,
+    }
+
+
+@router.post("/internal/n8n/notify")
+def internal_n8n_notify(
+    body: InternalNotifyRequest,
+    _: None = Depends(_require_n8n_internal_token),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Persist an n8n workflow triage summary or alert into ProactiveEvent + Notification."""
+    return evaluate_proactive_event(
+        db,
+        event_type=body.event_type,
+        source=body.source,
+        entity_id=body.entity_id,
+        summary=body.summary,
+        cooldown_minutes=15,
+    )
 
 
 @router.get("/emails")

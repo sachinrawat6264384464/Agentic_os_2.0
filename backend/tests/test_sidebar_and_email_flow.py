@@ -224,10 +224,14 @@ def test_internal_n8n_scheduled_endpoints(tmp_path: Path, monkeypatch: Any) -> N
     import pytest
     from fastapi import HTTPException
     from app.api.v1.core_routes import (
+        InternalDispatchRequest,
+        InternalNotifyRequest,
         LinkedInDraftTriggerRequest,
         _require_n8n_internal_token,
+        internal_n8n_dispatch_task,
         internal_n8n_email_sync,
         internal_n8n_linkedin_draft,
+        internal_n8n_notify,
     )
     from app.config import get_settings
 
@@ -259,3 +263,22 @@ def test_internal_n8n_scheduled_endpoints(tmp_path: Path, monkeypatch: Any) -> N
     )
     assert li_res["workflow_id"] == "WF-LI-01"
     assert li_res["status"] == "waiting_approval"
+
+    disp_res = _run_coro(
+        internal_n8n_dispatch_task(
+            InternalDispatchRequest(description="Company status report", department="reporting"),
+            _=None,
+            db=db,
+            llm=llm,
+        )
+    )
+    assert disp_res["workflow_id"] == "WF-MGR-02"
+    assert disp_res["department"] == "reporting"
+    assert disp_res["status"] == "completed"
+
+    notif_res = internal_n8n_notify(
+        InternalNotifyRequest(event_type="tech_trend", source="WF-LI-01", entity_id="e1", summary="Ready"),
+        _=None,
+        db=db,
+    )
+    assert notif_res["status"] in ("notified", "logged_low_priority", "recorded")
