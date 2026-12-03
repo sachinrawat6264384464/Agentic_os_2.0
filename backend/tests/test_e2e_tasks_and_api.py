@@ -150,7 +150,9 @@ def test_end_to_end_giving_tasks_to_all_departments_and_approvals(tmp_path: Path
     approvals = list_approvals(claims, db)
     assert len(approvals) == 1
     appr_id = UUID(approvals[0]["id"])
-    decide_approval_endpoint(appr_id, ApprovalDecisionRequest(decision="approved", note="OK"), claims, db)
+    _run_coro(
+        decide_approval_endpoint(appr_id, ApprovalDecisionRequest(decision="approved", note="OK"), claims, db)
+    )
     # Verify exact payload passes, tampered payload fails
     payload_preview = mail_chat["agent_result"]["output"]
     assert payload_preview["send_blocked"] is True
@@ -212,7 +214,9 @@ def test_end_to_end_giving_tasks_to_all_departments_and_approvals(tmp_path: Path
     )
     with pytest.raises(HTTPException):
         activate_department(prop["department_key"], claims, db)
-    decide_approval_endpoint(UUID(prop["approval_id"]), ApprovalDecisionRequest(decision="approved"), claims, db)
+    _run_coro(
+        decide_approval_endpoint(UUID(prop["approval_id"]), ApprovalDecisionRequest(decision="approved"), claims, db)
+    )
     act = activate_department(prop["department_key"], claims, db)
     assert act["status"] == "active"
 

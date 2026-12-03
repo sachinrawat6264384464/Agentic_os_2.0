@@ -21,7 +21,7 @@ def generate_daily_huddle(db: Session, report_date: date | None = None) -> Huddl
         f"- **Failed tasks (24h):** {snapshot['tasks_failed']}\n"
         f"- **Pending Owner approvals:** {snapshot['pending_approvals']}\n"
         f"- **Important emails:** {snapshot['important_emails']}\n"
-        f"- **Important WhatsApp messages:** {snapshot['important_whatsapp']}\n"
+        f"- **LinkedIn posts:** {snapshot['linkedin_posts']}\n"
         f"- **Research reports:** {snapshot['research_reports']}\n"
         f"- **Keyword opportunities:** {snapshot['keyword_opportunities']}\n"
     )

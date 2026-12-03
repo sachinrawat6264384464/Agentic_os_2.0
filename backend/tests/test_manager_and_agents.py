@@ -59,7 +59,7 @@ def test_seed_9_core_agents_and_23_skills(tmp_path: Path) -> None:
     db = _make_db()
     created = seed_baseline_skills(db, tmp_path / "skills")
     assert created == 23
-    for dept in ("research", "seo", "keyword", "email", "whatsapp", "development", "business", "reporting"):
+    for dept in ("research", "seo", "keyword", "email", "linkedin", "development", "business", "reporting"):
         assert resolve_agent(db, dept, llm=FakeLlmClient()) is not None
 
 
@@ -85,7 +85,7 @@ def test_manager_research_e2e_and_loop_guards() -> None:
     assert runner.validate_handoff(["mgr_central"], "dept_seo", 2) is True
 
 
-def test_seo_keyword_email_whatsapp_dev_reporting_contracts() -> None:
+def test_seo_keyword_email_linkedin_dev_reporting_contracts() -> None:
     db = _make_db()
     llm = FakeLlmClient()
 

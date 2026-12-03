@@ -479,16 +479,20 @@ class EmailRecord(Base):
     received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
 
 
-class WhatsAppMessage(Base):
-    __tablename__ = "whatsapp_messages"
+class LinkedInPost(Base):
+    __tablename__ = "linkedin_posts"
 
     id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
-    wa_message_id: Mapped[str] = mapped_column(String(128), unique=True, nullable=False)
-    sender_hash: Mapped[str] = mapped_column(String(64), nullable=False)
-    summary: Mapped[str] = mapped_column(Text, nullable=False)
-    classification: Mapped[str] = mapped_column(String(64), default="general", nullable=False)
-    priority: Mapped[str] = mapped_column(String(16), default="normal", nullable=False)
-    received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    post_urn: Mapped[str | None] = mapped_column(String(128), unique=True, nullable=True)
+    author_urn: Mapped[str] = mapped_column(String(128), default="unconfigured", nullable=False)
+    topic: Mapped[str] = mapped_column(String(255), default="", nullable=False)
+    content: Mapped[str] = mapped_column(Text, nullable=False)
+    post_type: Mapped[str] = mapped_column(String(64), default="thought_leadership", nullable=False)
+    likes_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    comments_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    impressions_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    status: Mapped[str] = mapped_column(String(32), default="draft", nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
 
 
 class HuddleReport(Base):

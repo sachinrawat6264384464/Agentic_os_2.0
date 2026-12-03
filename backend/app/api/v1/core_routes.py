@@ -23,6 +23,8 @@ from app.db.models import (
     Conversation,
     Department,
     EmailRecord,
+    ExecutionLog,
+    LinkedInPost,
     LlmUsage,
     McpConnection,
     Message,
@@ -30,7 +32,6 @@ from app.db.models import (
     ResearchReport,
     Skill,
     Task,
-    WhatsAppMessage,
     WorkflowExecution,
     WorkflowTrace,
 )
@@ -38,6 +39,8 @@ from app.db.session import get_db
 from app.dynamic_agents.creator import activate_approved_department, propose_dynamic_department
 from app.governance.service import decide_approval, emergency_stop_all, set_agent_status
 from app.huddle.service import generate_daily_huddle
+from app.integrations.email_client import is_email_configured, send_smtp_email, sync_imap_inbox
+from app.integrations.linkedin_client import is_linkedin_configured, publish_linkedin_post
 from app.llm.provider import LlmClientProtocol, OllamaLlmClient
 from app.manager.graph import ManagerGraphRunner
 from app.mcp.client import ScopedMcpClient
@@ -429,6 +432,7 @@ def list_approvals(
             "agent_id": a.agent_id,
             "action_type": a.action_type,
             "summary": a.summary,
+            "payload_preview": a.payload_preview,
             "payload_hash": a.payload_hash,
             "status": a.status,
             "requested_at": a.requested_at.isoformat(),
@@ -438,7 +442,7 @@ def list_approvals(
 
 
 @router.post("/approvals/{approval_id}/decide")
-def decide_approval_endpoint(
+async def decide_approval_endpoint(
     approval_id: UUID,
     body: ApprovalDecisionRequest,
     claims: dict[str, Any] = Depends(require_role("owner")),
@@ -446,9 +450,103 @@ def decide_approval_endpoint(
 ) -> dict[str, Any]:
     try:
         appr = decide_approval(db, approval_id, body.decision, UUID(str(claims["sub"])), body.note)
-        return {"id": str(appr.id), "status": appr.status}
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    result: dict[str, Any] = {"id": str(appr.id), "status": appr.status}
+    if body.decision != "approved":
+        return result
+
+    ok, reason = verify_approval_for_execution(db, appr.id, appr.action_type, appr.payload_preview)
+    if not ok:
+        result["dispatched"] = False
+        result["dispatch_error"] = reason
+        return result
+
+    cfg = get_settings()
+    if appr.action_type == "send_email":
+        payload = dict(appr.payload_preview or {})
+        try:
+            send_res = send_smtp_email(
+                cfg,
+                to_email=str(payload.get("to", "")),
+                subject=str(payload.get("subject", "Re: Update")),
+                body=str(payload.get("body", "")),
+                in_reply_to=str(payload.get("gmail_message_id", "")),
+            )
+            task_row = db.get(Task, appr.task_id)
+            if task_row is not None:
+                task_row.status = "completed"
+            db.add(
+                ExecutionLog(
+                    task_id=appr.task_id,
+                    agent_id=appr.agent_id,
+                    level="INFO",
+                    message=f"Approved email reply sent to {payload.get('to', '')}",
+                    meta=send_res,
+                )
+            )
+            db.commit()
+            result["dispatched"] = True
+            result["dispatch_detail"] = send_res
+        except Exception as exc:
+            db.add(
+                ExecutionLog(
+                    task_id=appr.task_id,
+                    agent_id=appr.agent_id,
+                    level="ERROR",
+                    message=f"Email dispatch failed after approval: {exc}",
+                    meta={"to": payload.get("to", "")},
+                )
+            )
+            db.commit()
+            result["dispatched"] = False
+            result["dispatch_error"] = str(exc)
+
+    elif appr.action_type == "publish_linkedin_post":
+        payload = dict(appr.payload_preview or {})
+        try:
+            pub_res = await publish_linkedin_post(cfg, commentary=str(payload.get("commentary", "")))
+            post_id = payload.get("linkedin_post_id")
+            if post_id:
+                try:
+                    post_row = db.get(LinkedInPost, UUID(str(post_id)))
+                    if post_row is not None:
+                        post_row.status = "published"
+                        if pub_res.get("post_urn"):
+                            post_row.post_urn = str(pub_res["post_urn"])
+                except Exception:
+                    pass
+            task_row = db.get(Task, appr.task_id)
+            if task_row is not None:
+                task_row.status = "completed"
+            db.add(
+                ExecutionLog(
+                    task_id=appr.task_id,
+                    agent_id=appr.agent_id,
+                    level="INFO",
+                    message="Approved LinkedIn post published",
+                    meta=pub_res,
+                )
+            )
+            db.commit()
+            result["dispatched"] = True
+            result["dispatch_detail"] = pub_res
+        except Exception as exc:
+            db.add(
+                ExecutionLog(
+                    task_id=appr.task_id,
+                    agent_id=appr.agent_id,
+                    level="ERROR",
+                    message=f"LinkedIn publish failed after approval: {exc}",
+                    meta={"topic": payload.get("topic", "")},
+                )
+            )
+            db.commit()
+            result["dispatched"] = False
+            result["dispatch_error"] = str(exc)
+
+    return result
 
 
 @router.post("/approvals/{approval_id}/verify")
@@ -705,24 +803,43 @@ def list_emails(
             "subject": e.subject_summary,
             "classification": e.classification,
             "priority": e.priority,
+            "received_at": e.received_at.isoformat(),
         }
         for e in db.query(EmailRecord).order_by(EmailRecord.received_at.desc()).limit(50).all()
     ]
 
 
-@router.get("/whatsapp")
-def list_whatsapp(
+@router.post("/emails/sync")
+def sync_emails_endpoint(
+    _: dict[str, Any] = Depends(require_role("owner", "admin")),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    cfg = get_settings()
+    try:
+        return sync_imap_inbox(db, cfg, limit=15)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"IMAP sync failed: {exc}") from exc
+
+
+@router.get("/linkedin")
+def list_linkedin_posts(
     _: dict[str, Any] = Depends(get_current_user_claims),
     db: Session = Depends(get_db),
 ) -> list[dict[str, Any]]:
     return [
         {
-            "id": str(w.id),
-            "sender_hash": w.sender_hash,
-            "summary": w.summary,
-            "priority": w.priority,
+            "id": str(p.id),
+            "topic": p.topic,
+            "post_type": p.post_type,
+            "status": p.status,
+            "post_urn": p.post_urn,
+            "impressions": p.impressions_count,
+            "likes": p.likes_count,
+            "comments": p.comments_count,
+            "content": p.content,
+            "created_at": p.created_at.isoformat(),
         }
-        for w in db.query(WhatsAppMessage).order_by(WhatsAppMessage.received_at.desc()).limit(50).all()
+        for p in db.query(LinkedInPost).order_by(LinkedInPost.created_at.desc()).limit(50).all()
     ]
 
 
@@ -971,5 +1088,7 @@ async def live_system_status(
         "qdrant": {"ok": qdrant_ok, "url": cfg.qdrant_url},
         "n8n": {"ok": n8n_ok, "url": cfg.n8n_base_url},
         "redis": {"url": cfg.redis_url},
+        "email": {"configured": is_email_configured(cfg), "address": cfg.email_address or "unconfigured"},
+        "linkedin": {"configured": is_linkedin_configured(cfg), "author_urn": cfg.linkedin_author_urn or "unconfigured"},
         "llm_fallback": cfg.llm_fallback_provider,
     }

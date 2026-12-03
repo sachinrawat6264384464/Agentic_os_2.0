@@ -19,7 +19,7 @@ const NAV_ITEMS = [
   ["/executions", "Executions"],
   ["/monitoring", "Monitoring"],
   ["/email", "Email"],
-  ["/whatsapp", "WhatsApp"],
+  ["/linkedin", "LinkedIn"],
   ["/research", "Research"],
   ["/seo", "SEO"],
   ["/knowledge", "Knowledge"],

@@ -114,7 +114,7 @@ class ApprovalRequest(BaseModel):
     agent_id: str
     action_type: Literal[
         "send_email",
-        "send_whatsapp",
+        "publish_linkedin_post",
         "delete_data",
         "publish_content",
         "activate_agent",

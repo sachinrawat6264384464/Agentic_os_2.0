@@ -10,7 +10,7 @@ from app.agents.keyword import KeywordAgent
 from app.agents.reporting_agent import ReportingAgent
 from app.agents.research import ResearchAgent
 from app.agents.seo import SeoAgent
-from app.agents.whatsapp_agent import WhatsAppAgent
+from app.agents.linkedin_agent import LinkedInAgent
 from app.contracts.messages import AgentResult, TaskAssignment
 from app.db.models import Agent, AgentVersion
 from app.llm.provider import LlmClientProtocol
@@ -63,7 +63,7 @@ def resolve_agent(
         "seo": SeoAgent,
         "keyword": KeywordAgent,
         "email": EmailAgent,
-        "whatsapp": WhatsAppAgent,
+        "linkedin": LinkedInAgent,
         "development": DevAgent,
         "business": BusinessAgent,
         "reporting": ReportingAgent,

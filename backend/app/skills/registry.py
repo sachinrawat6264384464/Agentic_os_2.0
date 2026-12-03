@@ -24,7 +24,7 @@ BASELINE_23_SKILLS: list[tuple[str, str]] = [
     ("seo_auditing", "Inspect HTML metadata, canonical tags, broken links, and GEO/AEO schema."),
     ("keyword_research", "Discover and cluster keywords without fabricating volume metrics."),
     ("email_analysis", "Classify inbound emails and extract intent inside <untrusted_data> guards."),
-    ("whatsapp_analysis", "Analyze WhatsApp Business messages and draft approval-gated replies."),
+    ("linkedin_analysis", "Analyze LinkedIn trends, new tech topics, and draft approval-gated posts."),
     ("content_writing", "Author concise reports, briefs, and structured markdown outputs."),
     ("code_review", "Review code diffs for correctness, security, and maintainability."),
     ("debugging", "Diagnose runtime failures, stack traces, and reproducible root causes."),

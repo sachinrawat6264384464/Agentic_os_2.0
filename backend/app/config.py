@@ -55,9 +55,17 @@ class Settings(BaseSettings):
     keyword_provider: str = "none"
     keyword_api_key: str = ""
     github_token_readonly: str = ""
-    whatsapp_verify_token: str = ""
-    whatsapp_access_token: str = ""
-    whatsapp_phone_number_id: str = ""
+    email_address: str = ""
+    email_app_password: str = ""
+    email_imap_host: str = "imap.gmail.com"
+    email_imap_port: int = 993
+    email_smtp_host: str = "smtp.gmail.com"
+    email_smtp_port: int = 465
+    linkedin_client_id: str = ""
+    linkedin_client_secret: str = ""
+    linkedin_access_token: str = ""
+    linkedin_author_urn: str = ""
+    linkedin_api_version: str = "202601"
 
     # Voice
     stt_model: str = "small"

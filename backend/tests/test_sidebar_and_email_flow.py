@@ -16,18 +16,18 @@ from app.api.v1.core_routes import (
     list_audit_logs,
     list_departments,
     list_emails,
+    list_linkedin_posts,
     list_mcp_connections,
     list_mcp_permissions,
     list_notifications,
     list_research,
     list_skills,
     list_tasks,
-    list_whatsapp,
     list_workflow_runs,
     llm_usage_summary,
 )
 from app.contracts.messages import TaskAssignment, TaskEnvelope
-from app.db.models import Base, EmailRecord
+from app.db.models import Approval, Base, EmailRecord, LinkedInPost, Task
 from app.db.session import seed_core_workforce
 from app.llm.provider import LlmResponse
 from app.skills.registry import seed_baseline_skills
@@ -79,26 +79,32 @@ def test_all_sidebar_backend_data_endpoints(tmp_path: Path) -> None:
     assert isinstance(list_approvals(claims, db), list)
     assert isinstance(list_workflow_runs(claims, db), list)
     assert isinstance(list_emails(claims, db), list)
-    assert isinstance(list_whatsapp(claims, db), list)
+    assert isinstance(list_linkedin_posts(claims, db), list)
     assert isinstance(list_research(claims, db), list)
     assert isinstance(list_notifications(claims, db), list)
     assert isinstance(list_audit_logs(claims, db), list)
     assert isinstance(llm_usage_summary(claims, db), list)
 
 
-def test_email_latest_inbox_query_and_no_fabrication(tmp_path: Path) -> None:
+def test_email_latest_inbox_query_and_no_fabrication(tmp_path: Path, monkeypatch: Any) -> None:
+    from app.config import get_settings
+
+    monkeypatch.setenv("AWF_EMAIL_ADDRESS", "")
+    monkeypatch.setenv("AWF_EMAIL_APP_PASSWORD", "")
+    get_settings.cache_clear()
+
     db = _setup_db(tmp_path)
     reg = register(AuthRequest(email="owner@test.local", password="OwnerPassword123!"), db)
     claims = {"sub": reg["id"], "role": "owner"}
     llm = FakeLlm()
 
-    # When 0 emails exist in DB, Manager gives honest status (no fabricated emails)
+    # When 0 emails exist in DB and IMAP unconfigured, Manager gives honest status (no fabricated emails)
     res_empty = _run_coro(
         chat_with_manager(ChatRequest(message="mere latest email kya hai"), claims=claims, db=db, llm=llm)
     )
     assert res_empty["department"] == "email"
     assert res_empty["status"] == "completed"
-    assert "0 synced emails" in res_empty["reply"]
+    assert "0 emails" in res_empty["reply"] or "connect nahi" in res_empty["reply"]
 
     # Insert an authentic inbound email record (simulating n8n WF-EML-01 sync)
     db.add(
@@ -136,3 +142,70 @@ def test_email_latest_inbox_query_and_no_fabrication(tmp_path: Path) -> None:
     )
     assert bad_draft.status == "failed"
     assert "missing_sender_email" in bad_draft.errors
+
+
+def test_email_approval_auto_smtp_send_and_linkedin_agent(tmp_path: Path, monkeypatch: Any) -> None:
+    from uuid import UUID
+    from app.api.v1 import core_routes
+    from app.api.v1.core_routes import ApprovalDecisionRequest, decide_approval_endpoint
+
+    db = _setup_db(tmp_path)
+    reg = register(AuthRequest(email="owner@test.local", password="OwnerPassword123!"), db)
+    claims = {"sub": reg["id"], "role": "owner"}
+    llm = FakeLlm()
+
+    # 1. Draft email reply -> creates pending approval, then approving dispatches SMTP send
+    sent_calls: list[dict[str, Any]] = []
+
+    def fake_smtp(settings: Any, to_email: str, subject: str, body: str, in_reply_to: str = "") -> dict[str, Any]:
+        sent_calls.append({"to": to_email, "subject": subject, "body": body})
+        return {"sent": True, "to": to_email, "subject": subject}
+
+    monkeypatch.setattr(core_routes, "send_smtp_email", fake_smtp)
+
+    from app.agents.email_agent import EmailAgent
+
+    t_mail = Task(department_key="email", agent_id="dept_email", description="Reply to client")
+    db.add(t_mail)
+    db.flush()
+    mail_res = _run_coro(
+        EmailAgent(llm=llm).execute(
+            db,
+            TaskAssignment(
+                envelope=TaskEnvelope(
+                    task_id=t_mail.id,
+                    department="email",
+                    assigned_agent_id="dept_email",
+                    description="Reply to client",
+                    inputs={"sender": "buyer@acme.com", "subject": "Pricing"},
+                )
+            ),
+        )
+    )
+    assert mail_res.status == "needs_approval"
+    appr_id = UUID(mail_res.output["approval_id"])
+    decision_res = _run_coro(
+        decide_approval_endpoint(appr_id, ApprovalDecisionRequest(decision="approved"), claims=claims, db=db)
+    )
+    assert decision_res["status"] == "approved"
+    assert decision_res["dispatched"] is True
+    assert len(sent_calls) == 1 and sent_calls[0]["to"] == "buyer@acme.com"
+
+    # 2. LinkedIn agent handles trend queries and approval-gated post drafting
+    res_trends = _run_coro(
+        chat_with_manager(
+            ChatRequest(message="LinkedIn par new tech trends aur analytics batao"), claims=claims, db=db, llm=llm
+        )
+    )
+    assert res_trends["department"] == "linkedin"
+    assert res_trends["status"] == "completed"
+
+    res_post = _run_coro(
+        chat_with_manager(
+            ChatRequest(message="AI Agents 2026 par LinkedIn post likho"), claims=claims, db=db, llm=llm
+        )
+    )
+    assert res_post["department"] == "linkedin"
+    assert res_post["status"] == "waiting_approval"
+    assert db.query(LinkedInPost).filter_by(status="pending_approval").count() == 1
+    assert db.query(Approval).filter_by(action_type="publish_linkedin_post", status="pending").count() == 1

@@ -52,7 +52,7 @@ _DEPT_ROUTING_KEYWORDS: dict[str, tuple[str, ...]] = {
     "seo": ("seo", "broken link", "sitemap", "meta", "schema", "geo", "aeo", "crawl"),
     "keyword": ("keyword", "search volume", "intent", "content gap", "cluster"),
     "email": ("email", "gmail", "inbox", "mail"),
-    "whatsapp": ("whatsapp", "wa message"),
+    "linkedin": ("linkedin", "li post", "linkedin post", "social post"),
     "development": ("code", "bug", "github", "pr ", "debug", "docs"),
     "business": ("market", "lead", "proposal", "client pitch", "competitor pricing"),
     "research": ("research", "trend", "news", "compare", "fact"),
@@ -333,7 +333,7 @@ class ManagerGraphRunner:
                     out = res.get("output") or {}
                     if state.target_department == "reporting" and isinstance(out, dict) and out.get("summary"):
                         state.final_report = str(out["summary"])
-                    elif state.target_department == "email" and isinstance(out, dict) and out.get("message"):
+                    elif state.target_department in ("email", "linkedin") and isinstance(out, dict) and out.get("message"):
                         state.final_report = str(out["message"])
                     else:
                         try:

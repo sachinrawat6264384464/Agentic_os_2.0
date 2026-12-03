@@ -2,13 +2,15 @@
 
 import { useEffect, useState } from "react";
 import { AppShell } from "@/components/AppShell";
+import { ApprovalCard, ApprovalRow } from "@/components/ApprovalCard";
 import { TaskRow, TaskTree } from "@/components/TaskTree";
 import { apiFetch } from "@/lib/api";
 
-const DEPTS = ["research", "seo", "keyword", "email", "whatsapp", "development", "business", "reporting"];
+const DEPTS = ["research", "seo", "keyword", "email", "linkedin", "development", "business", "reporting"];
 
 export default function TasksPage() {
   const [tasks, setTasks] = useState<TaskRow[]>([]);
+  const [approvals, setApprovals] = useState<ApprovalRow[]>([]);
   const [department, setDepartment] = useState("research");
   const [priority, setPriority] = useState("normal");
   const [description, setDescription] = useState("");
@@ -16,6 +18,7 @@ export default function TasksPage() {
 
   function load() {
     apiFetch<TaskRow[]>("/api/v1/tasks").then(setTasks).catch(() => {});
+    apiFetch<ApprovalRow[]>("/api/v1/approvals").then(setApprovals).catch(() => {});
   }
 
   useEffect(() => {
@@ -92,6 +95,16 @@ export default function TasksPage() {
         {statusMsg && <div className="text-[#8b95ad]">{statusMsg}</div>}
       </form>
       <TaskTree tasks={tasks} onUpdated={load} />
+      {approvals.some((a) => a.status === "pending") && (
+        <div className="space-y-2 pt-2">
+          <div className="text-xs font-semibold text-amber-300">Pending Owner Approvals</div>
+          {approvals
+            .filter((a) => a.status === "pending")
+            .map((a) => (
+              <ApprovalCard key={a.id} item={a} onDecided={load} />
+            ))}
+        </div>
+      )}
     </AppShell>
   );
 }

@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.agents.base import BaseDepartmentAgent, LlmExecutionError
 from app.contracts.messages import AgentResult, TaskAssignment
-from app.db.models import Agent, Approval, EmailRecord, ResearchReport, Skill, Task, WhatsAppMessage
+from app.db.models import Agent, Approval, EmailRecord, LinkedInPost, ResearchReport, Skill, Task
 
 
 def compute_grounded_metrics(db: Session, since_hours: int = 24) -> dict[str, Any]:
@@ -23,11 +23,7 @@ def compute_grounded_metrics(db: Session, since_hours: int = 24) -> dict[str, An
         .filter(EmailRecord.priority.in_(["high", "urgent"]), EmailRecord.received_at >= cutoff)
         .count()
     )
-    important_wa = (
-        db.query(WhatsAppMessage)
-        .filter(WhatsAppMessage.priority.in_(["high", "urgent"]), WhatsAppMessage.received_at >= cutoff)
-        .count()
-    )
+    linkedin_posts = db.query(LinkedInPost).filter(LinkedInPost.created_at >= cutoff).count()
     research_count = db.query(ResearchReport).filter(ResearchReport.created_at >= cutoff).count()
     active_agents = db.query(Agent).filter(Agent.status == "active").count()
     enabled_skills = db.query(Skill).filter(Skill.status == "enabled").count()
@@ -39,7 +35,7 @@ def compute_grounded_metrics(db: Session, since_hours: int = 24) -> dict[str, An
         "tasks_failed": failed,
         "pending_approvals": pending_approvals,
         "important_emails": important_emails,
-        "important_whatsapp": important_wa,
+        "linkedin_posts": linkedin_posts,
         "research_reports": research_count,
         "active_agents": active_agents,
         "enabled_skills": enabled_skills,

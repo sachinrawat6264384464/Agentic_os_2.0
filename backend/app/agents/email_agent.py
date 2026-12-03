@@ -1,15 +1,36 @@
-"""Email Department Agent (dept_email) — inbox summary from DB, classification, and approval-gated drafts."""
+"""Email Department Agent (dept_email) — live IMAP inbox sync, classification, and approval-gated SMTP drafts."""
 
 from datetime import UTC, datetime, timedelta
+import re
 
 from sqlalchemy.orm import Session
 
 from app.agents.base import BaseDepartmentAgent, LlmExecutionError
+from app.config import get_settings
 from app.contracts.messages import AgentResult, TaskAssignment
 from app.core.security import canonical_payload_hash, wrap_untrusted_data
 from app.db.models import Approval, EmailRecord
+from app.integrations.email_client import is_email_configured, sync_imap_inbox
 
 _DRAFT_INTENT_KEYWORDS = ("draft", "reply", "send", "respond", "likho", "bhejo")
+_INBOX_QUERY_KEYWORDS = (
+    "latest",
+    "inbox",
+    "check",
+    "new",
+    "unread",
+    "kya",
+    "aaya",
+    "aaye",
+    "kitne",
+    "list",
+    "pooch",
+    "batao",
+    "bata",
+    "dikhao",
+    "kons",
+)
+_EMAIL_RE = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")
 
 
 class EmailAgent(BaseDepartmentAgent):
@@ -20,29 +41,62 @@ class EmailAgent(BaseDepartmentAgent):
         env = assignment.envelope
         desc_lower = env.description.lower()
         sender = str(env.inputs.get("sender", "")).strip()
-        wants_draft = bool(sender) or any(k in desc_lower for k in _DRAFT_INTENT_KEYWORDS)
+        if not sender:
+            match = _EMAIL_RE.search(env.description)
+            if match:
+                sender = match.group(0)
 
-        # Case 1: Owner is asking about latest/inbox emails (read-only DB query, zero fabrication)
-        if not wants_draft or not sender and any(
-            w in desc_lower for w in ("latest", "inbox", "check", "kya", "aaya", "list", "pooch", "batao", "dikhao")
-        ):
+        wants_draft = bool(sender) or any(k in desc_lower for k in _DRAFT_INTENT_KEYWORDS)
+        wants_inbox = any(w in desc_lower for w in _INBOX_QUERY_KEYWORDS)
+
+        # Case 1: Owner asks about new/latest/inbox emails (read-only live IMAP sync + DB lookup)
+        if not wants_draft or (not env.inputs.get("sender") and wants_inbox and not any(k in desc_lower for k in _DRAFT_INTENT_KEYWORDS)):
+            settings = get_settings()
+            imap_error = ""
+            unread_count = 0
+            account = settings.email_address.strip()
+            configured = is_email_configured(settings)
+
+            if configured:
+                try:
+                    sync_res = sync_imap_inbox(db, settings, limit=15)
+                    unread_count = int(sync_res.get("unread_count", 0))
+                except Exception as exc:
+                    imap_error = str(exc)
+
             recent = db.query(EmailRecord).order_by(EmailRecord.received_at.desc()).limit(10).all()
-            if not recent:
+            if not recent and not configured:
                 return AgentResult(
                     task_id=env.task_id,
                     agent_id=self.agent_id,
                     status="completed",
                     output={
                         "emails_count": 0,
+                        "unread_count": 0,
                         "emails": [],
                         "gmail_connected": False,
                         "message": (
-                            "Abhi PostgreSQL email_records table mein 0 synced emails hain. "
-                            "Real Gmail emails laane ke liye n8n (http://localhost:15678) mein Gmail OAuth credential "
-                            "add karke WF-EML-01 workflow activate karein (ya /api/v1/events/email.received par webhook bhejein)."
+                            "Abhi aapka Gmail connect nahi hai (PostgreSQL email_records mein 0 emails hain). "
+                            ".env file mein AWF_EMAIL_ADDRESS aur 16-digit AWF_EMAIL_APP_PASSWORD set karke backend restart karein, "
+                            "phir main real inbox unread count aur emails dikhaunga."
                         ),
                     },
                 )
+            if imap_error and not recent:
+                return AgentResult(
+                    task_id=env.task_id,
+                    agent_id=self.agent_id,
+                    status="completed",
+                    output={
+                        "emails_count": 0,
+                        "unread_count": 0,
+                        "emails": [],
+                        "gmail_connected": False,
+                        "imap_error": imap_error,
+                        "message": f"Gmail IMAP sync failed ({account}): {imap_error}",
+                    },
+                )
+
             email_items = [
                 {
                     "id": str(e.id),
@@ -55,33 +109,55 @@ class EmailAgent(BaseDepartmentAgent):
                 }
                 for e in recent
             ]
-            lines = [f"Latest {len(email_items)} Email(s) in Database:"]
+            if configured and not imap_error:
+                header = f"Gmail ({account}) — {unread_count} unread/new mail(s), latest {len(email_items)} synced:"
+            else:
+                header = f"Latest {len(email_items)} Email(s) in Database:"
+                if imap_error:
+                    header += f" (IMAP refresh error: {imap_error})"
+            lines = [header]
             for idx, em in enumerate(email_items, 1):
-                lines.append(f"{idx}. [{em['priority']}] From {em['sender']} — {em['subject']} ({em['classification']})")
+                tag = "NEW/UNREAD" if em["classification"] == "unread_inbox" else em["classification"]
+                lines.append(f"{idx}. [{tag}] From {em['sender']} — {em['subject']}")
             return AgentResult(
                 task_id=env.task_id,
                 agent_id=self.agent_id,
                 status="completed",
                 output={
                     "emails_count": len(email_items),
+                    "unread_count": unread_count,
+                    "account": account,
                     "emails": email_items,
-                    "gmail_connected": True,
+                    "gmail_connected": configured and not imap_error,
                     "message": "\n".join(lines),
                 },
             )
 
-        # Case 2: Reply draft requested — require explicit sender (never fabricate/dummy)
-        if not sender:
-            return AgentResult(
-                task_id=env.task_id,
-                agent_id=self.agent_id,
-                status="failed",
-                errors=["missing_sender_email"],
-            )
+        # Case 2: Reply draft requested — use explicit sender or latest synced DB email if requested
+        subject = str(env.inputs.get("subject", "")).strip()
+        snippet = str(env.inputs.get("snippet", "")).strip()
+        gmail_id = str(env.inputs.get("gmail_message_id", "")).strip()
 
-        subject = str(env.inputs.get("subject", "(no subject)"))
-        snippet = str(env.inputs.get("snippet", ""))
-        gmail_id = str(env.inputs.get("gmail_message_id", f"msg-{env.task_id}"))
+        if not sender:
+            wants_latest_reply = any(w in desc_lower for w in ("latest", "new", "recent", "aakhri", "pichhla"))
+            latest = (
+                db.query(EmailRecord).order_by(EmailRecord.received_at.desc()).first()
+                if wants_latest_reply
+                else None
+            )
+            if latest is None:
+                return AgentResult(
+                    task_id=env.task_id,
+                    agent_id=self.agent_id,
+                    status="failed",
+                    errors=["missing_sender_email"],
+                )
+            sender = latest.sender
+            subject = subject or latest.subject_summary
+            gmail_id = gmail_id or latest.gmail_message_id
+
+        subject = subject or "(no subject)"
+        gmail_id = gmail_id or f"msg-{env.task_id}"
 
         wrapped = wrap_untrusted_data(f"From: {sender}\nSubject: {subject}\n{snippet}", source="gmail")
         try:

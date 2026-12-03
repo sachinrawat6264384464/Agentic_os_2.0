@@ -11,7 +11,7 @@ from app.notifications.service import create_notification
 
 _BASE_EVENT_SCORES: dict[str, int] = {
     "important_client_email": 80,
-    "critical_whatsapp": 85,
+    "linkedin_engagement_spike": 85,
     "broken_links_spike": 65,
     "tech_trend": 45,
     "github_failing_build": 75,
@@ -48,7 +48,7 @@ def evaluate_proactive_event(
     score = _BASE_EVENT_SCORES.get(event_type, 40) + int(meta.get("score_boost", 0))
     score = max(0, min(100, score))
 
-    requires_approval = event_type in ("important_client_email", "critical_whatsapp", "business_opportunity")
+    requires_approval = event_type in ("important_client_email", "linkedin_engagement_spike", "business_opportunity")
     proposed_action = {
         "suggested_department": meta.get("department", "research"),
         "action": f"Investigate and prepare response for {event_type}",
